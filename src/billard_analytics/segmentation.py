@@ -243,7 +243,12 @@ def propose_break_bursts(
         stillness_ok = is_first | (stillness >= min_prerack_stillness_sec)
         energy_ok = energy_series >= energy_threshold
         blobs_ok = blobs_series >= min_active_blobs
-        candidate_mask = stillness_ok & energy_ok & blobs_ok
+        high_energy_break = (
+            (energy_series >= max(0.012, float(energy_series.quantile(0.90))))
+            & (is_first | (stillness >= 8.0))
+            & (blobs_series >= 2)
+        )
+        candidate_mask = (stillness_ok & energy_ok & blobs_ok) | high_energy_break
 
         candidates: list[dict[str, Any]] = []
         for idx in ordered.index[candidate_mask]:
@@ -1253,7 +1258,53 @@ def generate_rack_skeleton_template(
     source_offset_sec = float(match_cfg.get("source_offset_sec", 0.0) or 0.0)
 
     if break_proposals_df is None or break_proposals_df.empty:
-        return pd.DataFrame(columns=RACK_SKELETON_COLUMNS)
+        if shots_df is None or shots_df.empty:
+            return pd.DataFrame(columns=RACK_SKELETON_COLUMNS)
+        match_shots = shots_df.copy()
+        if match_id and "match_id" in match_shots.columns:
+            filtered = match_shots[match_shots["match_id"].astype(str) == match_id]
+            if not filtered.empty:
+                match_shots = filtered
+        first_shot = match_shots.sort_values(["t_strike", "shot_id"], kind="mergesort").iloc[0]
+        break_t_sec = float(first_shot["t_strike"])
+        yt_t_sec = float(
+            first_shot["youtube_t_sec"]
+            if "youtube_t_sec" in first_shot and _is_non_empty(first_shot["youtube_t_sec"])
+            else source_offset_sec + break_t_sec
+        )
+        yt_url = (
+            str(first_shot["youtube_url"])
+            if "youtube_url" in first_shot and _is_non_empty(first_shot["youtube_url"])
+            else _format_youtube_url(youtube_id, yt_t_sec)
+        )
+        return pd.DataFrame(
+            [
+                {
+                    "match_id": match_id or str(first_shot.get("match_id", "")),
+                    "cohort": cohort,
+                    "rack_number": 1,
+                    "breaker": "",
+                    "winner": "",
+                    "break_shot_id": str(first_shot["shot_id"]),
+                    "break_t_sec": round(break_t_sec, 3),
+                    "break_outcome": "",
+                    "is_legal_break": None,
+                    "is_completed_frame": None,
+                    "eight_ball_on_break_respotted": None,
+                    "rack_and_dish": None,
+                    "reverse_dish": None,
+                    "reverse_dish_player": "",
+                    "balls_remaining_at_visit_start": None,
+                    "had_ball_in_hand": None,
+                    "shot_clock_regime": shot_clock_regime,
+                    "youtube_t_sec": round(yt_t_sec, 3),
+                    "youtube_url": yt_url,
+                    "verified": False,
+                    "notes": "fallback_single_rack_no_break_detected",
+                }
+            ],
+            columns=RACK_SKELETON_COLUMNS,
+        )
 
     ordered = break_proposals_df.copy()
     if match_id and "match_id" in ordered.columns:

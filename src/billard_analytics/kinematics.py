@@ -849,6 +849,45 @@ def extract_interior_ball_motion(
     }
 
 
+def _count_interior_ball_non_cloth_px(
+    cloth_mask: np.ndarray,
+    interior_mask: np.ndarray,
+    border_ring_mask: np.ndarray,
+    min_blob_px: int = 40,
+) -> int:
+    """Count non-cloth pixels belonging only to border-disconnected interior blobs.
+
+    Runs ``cv2.connectedComponentsWithStats`` on ``~cloth_mask`` across the full
+    canonical table, discards any component touching ``border_ring_mask``
+    (eliminating leaning player torso/arm/cue/bridge occlusions) and tiny
+    speckle below ``min_blob_px``, and sums the remaining interior ball/cluster
+    blob areas.
+    """
+    cv = _require_cv2()
+    non_cloth = (cloth_mask == 0).astype(np.uint8)
+    n_labels, labels, stats, _ = cv.connectedComponentsWithStats(non_cloth, connectivity=8)
+    if n_labels <= 1:
+        return 0
+
+    keep = np.ones(n_labels, dtype=bool)
+    keep[0] = False  # Background (cloth).
+
+    border_labels = np.unique(labels[border_ring_mask > 0])
+    keep[border_labels] = False
+
+    areas = stats[:, cv.CC_STAT_AREA]
+    keep &= areas >= int(min_blob_px)
+    if not np.any(keep):
+        return 0
+
+    interior_labels = np.unique(labels[interior_mask > 0])
+    in_interior = np.zeros(n_labels, dtype=bool)
+    in_interior[interior_labels] = True
+    keep &= in_interior
+
+    return int(np.sum(areas[keep], dtype=np.int64))
+
+
 # ---------------------------------------------------------------------------
 # 4. Visual-First, SNR-Gated 2-8 kHz Impulsive Spectral Flux Audio Snapping
 # ---------------------------------------------------------------------------
@@ -1125,8 +1164,9 @@ class ShotDetectorConfig:
     rolling_floor_window_sec: float = 30.0
     rolling_floor_percentile: float = 50.0
     typical_ball_area_px: float = 210.0
-    ball_area_window_sec: float = 0.40
+    ball_area_window_sec: float = 0.60
     ball_pot_drop_frac: float = 0.65
+    max_plausible_delta_px: float = 1500.0
 
 
 def extract_still_intervals(
@@ -1255,6 +1295,7 @@ def detect_shots_from_motion_trace(
         return bool(np.any(~is_main[lo:hi]))
 
     def _compute_pot_area_diagnostics(
+        t_rest_val: float | None,
         t_vis: float,
         t_settle_val: float,
         settle_uncertain: bool,
@@ -1266,30 +1307,44 @@ def detect_shots_from_motion_trace(
 
         win = max(0.05, float(cfg.ball_area_window_sec))
 
-        # Rest window: last ~0.4s of clear frames strictly prior to visual onset.
-        r_lo = int(np.searchsorted(t_arr, t_vis - win, side="left"))
-        r_hi = int(np.searchsorted(t_arr, t_vis, side="left"))
-        if r_hi > r_lo:
-            r_clear = is_main[r_lo:r_hi]
-            r_vals = non_cloth_arr[r_lo:r_hi][r_clear]
-            r_vals = r_vals[np.isfinite(r_vals)]
-            rest_all_clear = bool(np.all(r_clear)) and r_vals.size > 0
-            area_rest = float(np.median(r_vals)) if r_vals.size > 0 else float("nan")
-        else:
-            rest_all_clear = False
-            area_rest = float("nan")
+        # Primary rest window: [max(t_rest, t_visual_onset - 2.5), t_visual_onset - 0.35],
+        # avoiding late cue/bridge lean-in right before strike; fallback to [t_vis - 0.6, t_vis).
+        rest_start = t_vis - 2.5
+        if t_rest_val is not None and np.isfinite(t_rest_val):
+            rest_start = max(float(t_rest_val), rest_start)
+        rest_end = t_vis - 0.35
 
-        # Settle window: first ~0.4s of clear frames starting at t_settle.
+        r_vals = np.array([], dtype=np.float64)
+        if rest_end > rest_start:
+            r_lo = int(np.searchsorted(t_arr, rest_start, side="left"))
+            r_hi = int(np.searchsorted(t_arr, rest_end, side="right"))
+            if r_hi > r_lo:
+                r_clear = is_main[r_lo:r_hi]
+                r_vals = non_cloth_arr[r_lo:r_hi][r_clear]
+                r_vals = r_vals[np.isfinite(r_vals)]
+
+        if r_vals.size == 0:
+            fb_lo = int(np.searchsorted(t_arr, t_vis - win, side="left"))
+            fb_hi = int(np.searchsorted(t_arr, t_vis, side="left"))
+            if fb_hi > fb_lo:
+                fb_clear = is_main[fb_lo:fb_hi]
+                r_vals = non_cloth_arr[fb_lo:fb_hi][fb_clear]
+                r_vals = r_vals[np.isfinite(r_vals)]
+
+        rest_clear_ok = r_vals.size > 0
+        area_rest = float(np.median(r_vals)) if rest_clear_ok else float("nan")
+
+        # Settle window: first ~0.6s of clear frames starting at t_settle.
         s_lo = int(np.searchsorted(t_arr, t_settle_val, side="left"))
         s_hi = int(np.searchsorted(t_arr, t_settle_val + win, side="right"))
         if s_hi > s_lo:
             s_clear = is_main[s_lo:s_hi]
             s_vals = non_cloth_arr[s_lo:s_hi][s_clear]
             s_vals = s_vals[np.isfinite(s_vals)]
-            settle_all_clear = bool(np.all(s_clear)) and s_vals.size > 0
+            settle_clear_ok = bool(np.all(s_clear)) and s_vals.size > 0
             area_settle = float(np.median(s_vals)) if s_vals.size > 0 else float("nan")
         else:
-            settle_all_clear = False
+            settle_clear_ok = False
             area_settle = float("nan")
 
         if np.isfinite(area_rest) and np.isfinite(area_settle):
@@ -1298,14 +1353,17 @@ def detect_shots_from_motion_trace(
             delta = float("nan")
 
         both_clear = (
-            rest_all_clear
-            and settle_all_clear
+            rest_clear_ok
+            and settle_clear_ok
             and (not settle_uncertain)
             and (strike_state == CameraState.MAIN_CAM_CLEAR.value)
             and np.isfinite(delta)
             and cfg.typical_ball_area_px > 0.0
         )
         if not both_clear:
+            est_potted = float("nan")
+        elif abs(delta) > float(cfg.max_plausible_delta_px):
+            # Implausibly large jump indicates occlusion or lighting shift, not real pots.
             est_potted = float("nan")
         elif delta <= -(float(cfg.typical_ball_area_px) * float(cfg.ball_pot_drop_frac)):
             raw_est = int(round(-delta / float(cfg.typical_ball_area_px)))
@@ -1362,6 +1420,7 @@ def detect_shots_from_motion_trace(
             prev["peak_motion_energy"] = max(float(prev["peak_motion_energy"]), float(cur_peak_energy))
             prev["active_blob_count"] = max(int(prev["active_blob_count"]), int(cur_peak_blobs))
             a_rest, a_settle, b_delta, est_pot = _compute_pot_area_diagnostics(
+                prev.get("t_rest"),
                 float(prev["t_visual_onset"]),
                 new_settle,
                 cur_settle_uncertain,
@@ -1374,6 +1433,7 @@ def detect_shots_from_motion_trace(
             return
 
         area_rest, area_settle, ball_delta, est_potted = _compute_pot_area_diagnostics(
+            cur_t_rest,
             cur_t_vis,
             t_settle,
             cur_settle_uncertain,
@@ -1657,7 +1717,6 @@ def process_video_chunk(
         interior_mask, border_ring_mask = build_interior_mask(
             gate.canonical_size, erode_frac=erode_frac
         )
-        interior_bool = interior_mask > 0
         m_kwargs = dict(motion_kwargs or {})
 
         cap.set(cv.CAP_PROP_POS_FRAMES, start_frame)
@@ -1676,7 +1735,11 @@ def process_video_chunk(
 
                 if gate_diag["is_main_cam"]:
                     interior_non_cloth_px = (
-                        int(np.count_nonzero((gate.last_cloth_mask == 0) & interior_bool))
+                        _count_interior_ball_non_cloth_px(
+                            gate.last_cloth_mask,
+                            interior_mask,
+                            border_ring_mask,
+                        )
                         if gate.last_cloth_mask is not None
                         else 0
                     )
