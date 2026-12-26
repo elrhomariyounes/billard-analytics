@@ -1163,10 +1163,10 @@ class ShotDetectorConfig:
     audio_snr_threshold_db: float = 6.0
     rolling_floor_window_sec: float = 30.0
     rolling_floor_percentile: float = 50.0
-    typical_ball_area_px: float = 210.0
+    typical_ball_area_px: float = 900.0
     ball_area_window_sec: float = 0.60
-    ball_pot_drop_frac: float = 0.65
-    max_plausible_delta_px: float = 1500.0
+    ball_pot_drop_frac: float = 0.55
+    max_plausible_delta_px: float = 4000.0
 
 
 def extract_still_intervals(

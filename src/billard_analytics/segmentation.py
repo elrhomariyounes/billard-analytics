@@ -569,7 +569,7 @@ def extract_scorebug_telemetry(
                         gray_r = cv2.cvtColor(crop_r, cv2.COLOR_BGR2GRAY)
                         b_left = float(np.mean(gray_l))
                         b_right = float(np.mean(gray_r))
-                        if abs(b_left - b_right) >= 18.0 and max(b_left, b_right) >= 60.0:
+                        if abs(b_left - b_right) >= 18.0 and max(b_left, b_right) >= 40.0:
                             active_idx = 0 if b_left > b_right else 1
                 active_players.append(active_idx)
 
