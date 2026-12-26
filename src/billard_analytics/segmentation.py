@@ -441,21 +441,32 @@ def _crop_roi(frame: np.ndarray, roi: dict[str, Any]) -> np.ndarray | None:
     return frame[y0:y1, x0:x1]
 
 
+def _prepare_ocr_bin(crop: np.ndarray, cv2_mod: Any) -> np.ndarray:
+    """Convert a small scorebug crop to a 3x-upscaled Otsu binarized image."""
+    gray = cv2_mod.cvtColor(crop, cv2_mod.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    upscaled = cv2_mod.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2_mod.INTER_CUBIC)
+    _, thresh = cv2_mod.threshold(upscaled, 0, 255, cv2_mod.THRESH_BINARY + cv2_mod.THRESH_OTSU)
+    if float(np.mean(thresh)) < 127.0:
+        thresh = 255 - thresh
+    return thresh
+
+
 def _ocr_digit_roi(
     crop: np.ndarray,
     cv2_mod: Any,
     pytesseract_mod: Any,
     min_val: int,
     max_val: int,
+    *,
+    ocr_bin: np.ndarray | None = None,
 ) -> int | None:
     """Run lightweight single-line digit OCR on a small scorebug crop."""
     if pytesseract_mod is None or crop is None or crop.size == 0:
         return None
-    gray = cv2_mod.cvtColor(crop, cv2_mod.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-    upscaled = cv2_mod.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2_mod.INTER_CUBIC)
-    _, thresh = cv2_mod.threshold(upscaled, 0, 255, cv2_mod.THRESH_BINARY + cv2_mod.THRESH_OTSU)
-    if float(np.mean(thresh)) < 127.0:
-        thresh = 255 - thresh
+    thresh = ocr_bin if ocr_bin is not None else _prepare_ocr_bin(crop, cv2_mod)
+    white_frac = float(np.count_nonzero(thresh)) / float(thresh.size)
+    if white_frac < 0.01 or white_frac > 0.99:
+        return None
     try:
         raw = pytesseract_mod.image_to_string(
             thresh,
@@ -494,18 +505,26 @@ def extract_scorebug_telemetry(
     video_path: str | Path,
     scorebug_rois_px: dict[str, dict[str, Any]] | None,
     sample_fps: float = 1.0,
+    clock_ocr_interval_sec: float = 3.0,
 ) -> pd.DataFrame:
     """Extract low-rate score, active-player indicator, and shot-clock telemetry.
 
     Both ``cv2`` and optional ``pytesseract`` are lazy-imported so this module
     remains lightweight and importable without OCR dependencies. If
     ``pytesseract`` is unavailable, OCR columns are gracefully left as ``None``.
+
+    Uses a per-ROI binarized-crop change cache (mean abs delta < 8.0) and skips
+    nearly blank/solid crops (white fraction < 0.01 or > 0.99) to avoid
+    redundant ``tesseract`` subprocesses. ``shot_clock`` OCR is additionally
+    strided by ``clock_ocr_interval_sec``.
     """
     if not scorebug_rois_px:
         return pd.DataFrame(columns=list(SCOREBUG_TELEMETRY_COLUMNS))
 
     if sample_fps <= 0:
         raise ValueError(f"sample_fps must be > 0, got {sample_fps}")
+    if clock_ocr_interval_sec < 0:
+        raise ValueError(f"clock_ocr_interval_sec must be >= 0, got {clock_ocr_interval_sec}")
 
     video_file = Path(video_path)
     if not video_file.exists():
@@ -544,6 +563,29 @@ def extract_scorebug_telemetry(
     active_players: list[int | None] = []
     shot_clocks: list[int | None] = []
 
+    last_ocr_bin: dict[str, np.ndarray] = {}
+    last_ocr_val: dict[str, int | None] = {}
+    last_clock_ocr_t = -float("inf")
+
+    def _cached_ocr(roi_name: str, crop: np.ndarray, min_val: int, max_val: int) -> int | None:
+        curr_bin = _prepare_ocr_bin(crop, cv2)
+        white_frac = float(np.count_nonzero(curr_bin)) / float(curr_bin.size)
+        if white_frac < 0.01 or white_frac > 0.99:
+            last_ocr_bin[roi_name] = curr_bin
+            last_ocr_val[roi_name] = None
+            return None
+        prev_bin = last_ocr_bin.get(roi_name)
+        if prev_bin is not None and prev_bin.shape == curr_bin.shape:
+            delta = float(np.mean(np.abs(curr_bin.astype(np.int16) - prev_bin.astype(np.int16))))
+            if delta < 8.0:
+                return last_ocr_val.get(roi_name)
+        val = _ocr_digit_roi(
+            crop, cv2, pytesseract, min_val, max_val, ocr_bin=curr_bin
+        )
+        last_ocr_bin[roi_name] = curr_bin
+        last_ocr_val[roi_name] = val
+        return val
+
     try:
         native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         if native_fps <= 0.0:
@@ -577,21 +619,23 @@ def extract_scorebug_telemetry(
                 if has_score_left and pytesseract is not None:
                     crop_sl = _crop_roi(frame, scorebug_rois_px["score_left"])
                     if crop_sl is not None:
-                        s_left = _ocr_digit_roi(crop_sl, cv2, pytesseract, 0, 30)
+                        s_left = _cached_ocr("score_left", crop_sl, 0, 30)
                 raw_left.append(s_left)
 
                 s_right: int | None = None
                 if has_score_right and pytesseract is not None:
                     crop_sr = _crop_roi(frame, scorebug_rois_px["score_right"])
                     if crop_sr is not None:
-                        s_right = _ocr_digit_roi(crop_sr, cv2, pytesseract, 0, 30)
+                        s_right = _cached_ocr("score_right", crop_sr, 0, 30)
                 raw_right.append(s_right)
 
                 sc_val: int | None = None
                 if has_shot_clock and pytesseract is not None:
-                    crop_sc = _crop_roi(frame, scorebug_rois_px["shot_clock"])
-                    if crop_sc is not None:
-                        sc_val = _ocr_digit_roi(crop_sc, cv2, pytesseract, 0, 90)
+                    if (t_sec - last_clock_ocr_t) >= clock_ocr_interval_sec:
+                        crop_sc = _crop_roi(frame, scorebug_rois_px["shot_clock"])
+                        if crop_sc is not None:
+                            sc_val = _cached_ocr("shot_clock", crop_sc, 0, 90)
+                            last_clock_ocr_t = t_sec
                 shot_clocks.append(sc_val)
 
             frame_idx += 1
