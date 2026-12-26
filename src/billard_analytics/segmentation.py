@@ -104,6 +104,16 @@ HUD_TRANSITION_COLUMNS: list[str] = [
     "youtube_url",
 ]
 
+SCOREBUG_TELEMETRY_COLUMNS: tuple[str, ...] = (
+    "t_sec",
+    "score_left",
+    "score_right",
+    "active_player_idx",
+    "shot_clock_val",
+    "score_changed",
+    "turn_changed",
+)
+
 CANDIDATE_CLIP_COLUMNS: list[str] = [
     "source_shot_id",
     "match_id",
@@ -406,6 +416,477 @@ def propose_hud_transitions(
         return pd.DataFrame(columns=HUD_TRANSITION_COLUMNS)
 
     return pd.DataFrame(rows, columns=HUD_TRANSITION_COLUMNS)
+
+
+def _crop_roi(frame: np.ndarray, roi: dict[str, Any]) -> np.ndarray | None:
+    """Safely slice a pixel ROI ``{x, y, w, h}`` clamped to ``frame`` bounds."""
+    frame_h, frame_w = frame.shape[:2]
+    x = int(roi["x"])
+    y = int(roi["y"])
+    w = int(roi["w"])
+    h = int(roi["h"])
+    if w <= 0 or h <= 0:
+        return None
+    x0 = max(0, min(frame_w, x))
+    y0 = max(0, min(frame_h, y))
+    x1 = max(x0, min(frame_w, x + w))
+    y1 = max(y0, min(frame_h, y + h))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return frame[y0:y1, x0:x1]
+
+
+def _ocr_digit_roi(
+    crop: np.ndarray,
+    cv2_mod: Any,
+    pytesseract_mod: Any,
+    min_val: int,
+    max_val: int,
+) -> int | None:
+    """Run lightweight single-line digit OCR on a small scorebug crop."""
+    if pytesseract_mod is None or crop is None or crop.size == 0:
+        return None
+    gray = cv2_mod.cvtColor(crop, cv2_mod.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    upscaled = cv2_mod.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2_mod.INTER_CUBIC)
+    _, thresh = cv2_mod.threshold(upscaled, 0, 255, cv2_mod.THRESH_BINARY + cv2_mod.THRESH_OTSU)
+    if float(np.mean(thresh)) < 127.0:
+        thresh = 255 - thresh
+    try:
+        raw = pytesseract_mod.image_to_string(
+            thresh,
+            config="--psm 7 -c tessedit_char_whitelist=0123456789",
+        )
+    except Exception:
+        return None
+    digits = "".join(ch for ch in str(raw) if ch.isdigit())
+    if not digits:
+        return None
+    val = int(digits)
+    if min_val <= val <= max_val:
+        return val
+    return None
+
+
+def _smooth_int_series(values: list[int | None], window: int = 5) -> list[int | None]:
+    """Apply centered rolling median smoothing over non-null integers."""
+    if not values:
+        return []
+    half = max(0, window // 2)
+    smoothed: list[int | None] = []
+    n = len(values)
+    for i in range(n):
+        lo = max(0, i - half)
+        hi = min(n, i + half + 1)
+        valid = [v for v in values[lo:hi] if v is not None]
+        if valid:
+            smoothed.append(int(round(float(np.median(valid)))))
+        else:
+            smoothed.append(None)
+    return smoothed
+
+
+def extract_scorebug_telemetry(
+    video_path: str | Path,
+    scorebug_rois_px: dict[str, dict[str, Any]] | None,
+    sample_fps: float = 1.0,
+) -> pd.DataFrame:
+    """Extract low-rate score, active-player indicator, and shot-clock telemetry.
+
+    Both ``cv2`` and optional ``pytesseract`` are lazy-imported so this module
+    remains lightweight and importable without OCR dependencies. If
+    ``pytesseract`` is unavailable, OCR columns are gracefully left as ``None``.
+    """
+    if not scorebug_rois_px:
+        return pd.DataFrame(columns=list(SCOREBUG_TELEMETRY_COLUMNS))
+
+    if sample_fps <= 0:
+        raise ValueError(f"sample_fps must be > 0, got {sample_fps}")
+
+    video_file = Path(video_path)
+    if not video_file.exists():
+        raise FileNotFoundError(f"Video file not found: {video_file}")
+
+    for roi_name, roi in scorebug_rois_px.items():
+        for key in ("x", "y", "w", "h"):
+            if key not in roi:
+                raise ValueError(f"Scorebug ROI '{roi_name}' is missing required key '{key}'")
+
+    try:
+        import cv2
+    except ImportError as exc:
+        raise ImportError(
+            "opencv-python-headless (cv2) is required for extract_scorebug_telemetry "
+            "when scorebug_rois_px is non-empty."
+        ) from exc
+
+    try:
+        import pytesseract
+    except ImportError:
+        pytesseract = None
+
+    has_turn = "turn_left" in scorebug_rois_px and "turn_right" in scorebug_rois_px
+    has_score_left = "score_left" in scorebug_rois_px
+    has_score_right = "score_right" in scorebug_rois_px
+    has_shot_clock = "shot_clock" in scorebug_rois_px
+
+    cap = cv2.VideoCapture(str(video_file))
+    if not cap.isOpened():
+        raise RuntimeError(f"Failed to open video file: {video_file}")
+
+    t_secs: list[float] = []
+    raw_left: list[int | None] = []
+    raw_right: list[int | None] = []
+    active_players: list[int | None] = []
+    shot_clocks: list[int | None] = []
+
+    try:
+        native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        if native_fps <= 0.0:
+            native_fps = float(sample_fps)
+        frame_step = max(1, int(round(native_fps / float(sample_fps))))
+        frame_idx = 0
+
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+
+            if frame_idx % frame_step == 0:
+                t_sec = round(frame_idx / native_fps, 3)
+                t_secs.append(t_sec)
+
+                active_idx: int | None = None
+                if has_turn:
+                    crop_l = _crop_roi(frame, scorebug_rois_px["turn_left"])
+                    crop_r = _crop_roi(frame, scorebug_rois_px["turn_right"])
+                    if crop_l is not None and crop_r is not None:
+                        gray_l = cv2.cvtColor(crop_l, cv2.COLOR_BGR2GRAY)
+                        gray_r = cv2.cvtColor(crop_r, cv2.COLOR_BGR2GRAY)
+                        b_left = float(np.mean(gray_l))
+                        b_right = float(np.mean(gray_r))
+                        if abs(b_left - b_right) >= 18.0 and max(b_left, b_right) >= 60.0:
+                            active_idx = 0 if b_left > b_right else 1
+                active_players.append(active_idx)
+
+                s_left: int | None = None
+                if has_score_left and pytesseract is not None:
+                    crop_sl = _crop_roi(frame, scorebug_rois_px["score_left"])
+                    if crop_sl is not None:
+                        s_left = _ocr_digit_roi(crop_sl, cv2, pytesseract, 0, 30)
+                raw_left.append(s_left)
+
+                s_right: int | None = None
+                if has_score_right and pytesseract is not None:
+                    crop_sr = _crop_roi(frame, scorebug_rois_px["score_right"])
+                    if crop_sr is not None:
+                        s_right = _ocr_digit_roi(crop_sr, cv2, pytesseract, 0, 30)
+                raw_right.append(s_right)
+
+                sc_val: int | None = None
+                if has_shot_clock and pytesseract is not None:
+                    crop_sc = _crop_roi(frame, scorebug_rois_px["shot_clock"])
+                    if crop_sc is not None:
+                        sc_val = _ocr_digit_roi(crop_sc, cv2, pytesseract, 0, 90)
+                shot_clocks.append(sc_val)
+
+            frame_idx += 1
+    finally:
+        cap.release()
+
+    if not t_secs:
+        return pd.DataFrame(columns=list(SCOREBUG_TELEMETRY_COLUMNS))
+
+    smooth_left = _smooth_int_series(raw_left, window=5)
+    smooth_right = _smooth_int_series(raw_right, window=5)
+
+    score_changed: list[bool] = []
+    turn_changed: list[bool] = []
+    prev_total: int | None = None
+    prev_active: int | None = None
+    prev_clock: int | None = None
+
+    for sl, sr, ap, sc in zip(smooth_left, smooth_right, active_players, shot_clocks):
+        sc_flag = False
+        if sl is not None and sr is not None:
+            total = sl + sr
+            if prev_total is not None and (total - prev_total) == 1:
+                sc_flag = True
+            prev_total = total
+        score_changed.append(sc_flag)
+
+        tc_flag = False
+        if ap is not None:
+            if prev_active is not None and ap != prev_active:
+                tc_flag = True
+            prev_active = ap
+        if sc is not None:
+            if prev_clock is not None and (sc - prev_clock) >= 10:
+                tc_flag = True
+            prev_clock = sc
+        turn_changed.append(tc_flag)
+
+    return pd.DataFrame(
+        {
+            "t_sec": t_secs,
+            "score_left": smooth_left,
+            "score_right": smooth_right,
+            "active_player_idx": active_players,
+            "shot_clock_val": shot_clocks,
+            "score_changed": score_changed,
+            "turn_changed": turn_changed,
+        },
+        columns=list(SCOREBUG_TELEMETRY_COLUMNS),
+    )
+
+
+def _append_note(existing: Any, tag: str) -> str:
+    base = str(existing).strip() if _is_non_empty(existing) else ""
+    if not base:
+        return tag
+    parts = [p.strip() for p in base.split(";") if p.strip()]
+    if tag not in parts:
+        parts.append(tag)
+    return "; ".join(parts)
+
+
+def auto_populate_skeletons(
+    shots_df: pd.DataFrame,
+    racks_df: pd.DataFrame,
+    visits_df: pd.DataFrame,
+    scorebug_df: pd.DataFrame | None,
+    match_cfg: dict[str, Any],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Auto-populate rack and visit skeletons from scorebug telemetry.
+
+    Keeps ``verified = False`` and writes ``"auto_scorebug_inferred"`` into
+    ``notes`` so auto-inferred rows remain distinguishable from human-verified
+    entries.
+    """
+    racks_out = (
+        racks_df.copy()
+        if racks_df is not None and not racks_df.empty
+        else pd.DataFrame(columns=RACK_SKELETON_COLUMNS)
+    )
+    visits_out = (
+        visits_df.copy()
+        if visits_df is not None and not visits_df.empty
+        else pd.DataFrame(columns=VISIT_SKELETON_COLUMNS)
+    )
+
+    for col in RACK_SKELETON_COLUMNS:
+        if col not in racks_out.columns:
+            racks_out[col] = None
+    for col in VISIT_SKELETON_COLUMNS:
+        if col not in visits_out.columns:
+            visits_out[col] = None
+
+    if racks_out.empty and visits_out.empty:
+        return racks_out[RACK_SKELETON_COLUMNS], visits_out[VISIT_SKELETON_COLUMNS]
+
+    players_cfg = match_cfg.get("players") or []
+    p0 = str(players_cfg[0]) if len(players_cfg) > 0 else "player_0"
+    p1 = str(players_cfg[1]) if len(players_cfg) > 1 else "player_1"
+    player_names = [p0, p1]
+
+    sb = (
+        scorebug_df.sort_values("t_sec", kind="mergesort").reset_index(drop=True)
+        if scorebug_df is not None and not scorebug_df.empty and "t_sec" in scorebug_df.columns
+        else pd.DataFrame(columns=list(SCOREBUG_TELEMETRY_COLUMNS))
+    )
+    has_active_idx = (
+        not sb.empty
+        and "active_player_idx" in sb.columns
+        and sb["active_player_idx"].dropna().shape[0] > 0
+    )
+    has_score_changes = (
+        not sb.empty
+        and "score_changed" in sb.columns
+        and sb["score_changed"].map(_as_bool_or_none).eq(True).any()
+    )
+
+    shot_map: dict[str, pd.Series] = {}
+    if shots_df is not None and not shots_df.empty and "shot_id" in shots_df.columns:
+        shot_map = {str(r["shot_id"]).strip(): r for _, r in shots_df.iterrows()}
+
+    # 1. Populate visits: player from active_player_idx majority, turn-end flags & timestamps.
+    if not visits_out.empty:
+        visits_out = visits_out.sort_values(
+            ["rack_number", "visit_number"], kind="mergesort"
+        ).reset_index(drop=True)
+
+        if has_active_idx:
+            for idx, vrow in visits_out.iterrows():
+                t0 = float(vrow["start_t_sec"]) if _is_non_empty(vrow["start_t_sec"]) else -float("inf")
+                t1 = float(vrow["end_t_sec"]) if _is_non_empty(vrow["end_t_sec"]) else float("inf")
+                win = sb[(sb["t_sec"].astype(float) >= t0) & (sb["t_sec"].astype(float) <= t1)]
+                valid_ap = win["active_player_idx"].dropna().astype(int)
+                if not valid_ap.empty:
+                    mode_idx = int(valid_ap.mode().iloc[0])
+                    if mode_idx in (0, 1):
+                        visits_out.at[idx, "player"] = player_names[mode_idx]
+                        visits_out.at[idx, "notes"] = _append_note(
+                            vrow["notes"], "auto_scorebug_inferred"
+                        )
+                        visits_out.at[idx, "verified"] = False
+
+        for rack_num, grp in visits_out.groupby("rack_number", sort=True):
+            grp_indices = grp.sort_values("visit_number", kind="mergesort").index.tolist()
+            last_pos = len(grp_indices) - 1
+            for pos, v_idx in enumerate(grp_indices):
+                vrow = visits_out.loc[v_idx]
+                end_sid = (
+                    str(vrow["turn_end_shot_id"]).strip()
+                    if _is_non_empty(vrow["turn_end_shot_id"])
+                    else (
+                        str(vrow["end_shot_id"]).strip()
+                        if _is_non_empty(vrow["end_shot_id"])
+                        else ""
+                    )
+                )
+                is_non_final = pos < last_pos
+                next_player_diff = False
+                if is_non_final:
+                    cur_p = str(vrow["player"]).strip() if _is_non_empty(vrow["player"]) else ""
+                    nxt_p_raw = visits_out.at[grp_indices[pos + 1], "player"]
+                    nxt_p = str(nxt_p_raw).strip() if _is_non_empty(nxt_p_raw) else ""
+                    if cur_p and nxt_p and cur_p != nxt_p:
+                        next_player_diff = True
+
+                if is_non_final or next_player_diff:
+                    visits_out.at[v_idx, "ended_with_non_pot_turn_end"] = True
+                    if end_sid:
+                        visits_out.at[v_idx, "turn_end_shot_id"] = end_sid
+                        if end_sid in shot_map:
+                            srow = shot_map[end_sid]
+                            if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_strike"]):
+                                visits_out.at[v_idx, "turn_end_t_strike"] = float(srow["t_strike"])
+                            if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_settle"]):
+                                visits_out.at[v_idx, "turn_end_t_settle"] = float(srow["t_settle"])
+                    visits_out.at[v_idx, "verified"] = False
+                    visits_out.at[v_idx, "notes"] = _append_note(
+                        visits_out.at[v_idx, "notes"], "auto_scorebug_inferred"
+                    )
+
+    # 2. Populate racks: breaker, winner, break_outcome, rack_and_dish, reverse_dish.
+    if not racks_out.empty:
+        racks_out = racks_out.sort_values(
+            ["rack_number", "break_t_sec"], kind="mergesort"
+        ).reset_index(drop=True)
+        num_racks = len(racks_out)
+        score_change_indices = (
+            sb.index[sb["score_changed"].map(_as_bool_or_none).eq(True)].tolist()
+            if has_score_changes
+            else []
+        )
+
+        for r_pos in range(num_racks):
+            rrow = racks_out.iloc[r_pos]
+            rack_num = int(rrow["rack_number"])
+            rack_start = float(rrow["break_t_sec"]) if _is_non_empty(rrow["break_t_sec"]) else 0.0
+            next_rack_start = (
+                float(racks_out.iloc[r_pos + 1]["break_t_sec"])
+                if r_pos + 1 < num_racks and _is_non_empty(racks_out.iloc[r_pos + 1]["break_t_sec"])
+                else float("inf")
+            )
+
+            rack_visits = (
+                visits_out[visits_out["rack_number"] == rack_num].sort_values(
+                    "visit_number", kind="mergesort"
+                )
+                if not visits_out.empty
+                else pd.DataFrame(columns=VISIT_SKELETON_COLUMNS)
+            )
+
+            breaker = ""
+            if not rack_visits.empty and _is_non_empty(rack_visits.iloc[0]["player"]):
+                breaker = str(rack_visits.iloc[0]["player"]).strip()
+            elif has_active_idx:
+                win = sb[
+                    (sb["t_sec"].astype(float) >= rack_start)
+                    & (sb["t_sec"].astype(float) <= rack_start + 10.0)
+                ]
+                valid_ap = win["active_player_idx"].dropna().astype(int)
+                if not valid_ap.empty:
+                    breaker = player_names[int(valid_ap.mode().iloc[0])]
+
+            if breaker:
+                racks_out.at[r_pos, "breaker"] = breaker
+                racks_out.at[r_pos, "verified"] = False
+                racks_out.at[r_pos, "notes"] = _append_note(
+                    racks_out.at[r_pos, "notes"], "auto_scorebug_inferred"
+                )
+
+            if score_change_indices:
+                rack_end_bound = (
+                    next_rack_start + 15.0 if np.isfinite(next_rack_start) else float("inf")
+                )
+                matching_sc = [
+                    si
+                    for si in score_change_indices
+                    if rack_start <= float(sb.at[si, "t_sec"]) <= rack_end_bound
+                ]
+                if matching_sc:
+                    sc_idx = matching_sc[0]
+                    winner = ""
+                    if sc_idx > 0:
+                        sl_cur = sb.at[sc_idx, "score_left"]
+                        sl_prev = sb.at[sc_idx - 1, "score_left"]
+                        sr_cur = sb.at[sc_idx, "score_right"]
+                        sr_prev = sb.at[sc_idx - 1, "score_right"]
+                        left_inc = (
+                            pd.notna(sl_cur)
+                            and pd.notna(sl_prev)
+                            and (int(sl_cur) - int(sl_prev)) >= 1
+                        )
+                        right_inc = (
+                            pd.notna(sr_cur)
+                            and pd.notna(sr_prev)
+                            and (int(sr_cur) - int(sr_prev)) >= 1
+                        )
+                        if left_inc and not right_inc:
+                            winner = player_names[0]
+                        elif right_inc and not left_inc:
+                            winner = player_names[1]
+
+                    if winner:
+                        racks_out.at[r_pos, "winner"] = winner
+                        racks_out.at[r_pos, "is_completed_frame"] = True
+                        racks_out.at[r_pos, "is_legal_break"] = True
+
+                        v1_shots = 0
+                        if not rack_visits.empty and _is_non_empty(rack_visits.iloc[0]["shot_count"]):
+                            v1_shots = int(rack_visits.iloc[0]["shot_count"])
+                        racks_out.at[r_pos, "break_outcome"] = (
+                            "wet_legal" if v1_shots >= 2 else "dry_legal"
+                        )
+
+                        if breaker:
+                            is_rad = (winner == breaker) and (len(rack_visits) == 1)
+                            racks_out.at[r_pos, "rack_and_dish"] = bool(is_rad)
+
+                            is_rev = False
+                            if winner != breaker and not rack_visits.empty:
+                                winner_visits = rack_visits[
+                                    rack_visits["player"].astype(str).str.strip() == winner
+                                ]
+                                last_visit_num = int(rack_visits.iloc[-1]["visit_number"])
+                                if (
+                                    len(winner_visits) == 1
+                                    and int(winner_visits.iloc[0]["visit_number"]) == last_visit_num
+                                ):
+                                    is_rev = True
+                            racks_out.at[r_pos, "reverse_dish"] = bool(is_rev)
+                            if is_rev:
+                                racks_out.at[r_pos, "reverse_dish_player"] = winner
+                                racks_out.at[r_pos, "balls_remaining_at_visit_start"] = 7
+                                racks_out.at[r_pos, "had_ball_in_hand"] = False
+
+                        racks_out.at[r_pos, "verified"] = False
+                        racks_out.at[r_pos, "notes"] = _append_note(
+                            racks_out.at[r_pos, "notes"], "auto_scorebug_inferred"
+                        )
+
+    return racks_out[RACK_SKELETON_COLUMNS], visits_out[VISIT_SKELETON_COLUMNS]
 
 
 def generate_rack_skeleton_template(
@@ -775,8 +1256,22 @@ def validate_visit_skeleton(visits_df: pd.DataFrame) -> list[str]:
 def extract_turn_ending_non_pot_candidates(
     visits_df: pd.DataFrame,
     shots_df: pd.DataFrame,
+    require_verified: bool = True,
+    allow_auto_fallback: bool = False,
 ) -> pd.DataFrame:
-    """Join verified turn-ending non-pot visits to ``shots_df`` for clip export."""
+    """Join turn-ending non-pot visits to ``shots_df`` for clip export.
+
+    By default (``require_verified=True, allow_auto_fallback=False``) returns
+    only verified rows with ``ended_with_non_pot_turn_end == True``.
+
+    When ``require_verified=False`` or ``allow_auto_fallback=True`` (and no
+    verified turn-ending rows exist):
+    1. Selects rows with ``ended_with_non_pot_turn_end == True`` regardless of
+       ``verified``.
+    2. If still empty, falls back to every visit with a non-empty
+       ``turn_end_shot_id`` or ``end_shot_id`` (excluding single-shot break
+       visits when other candidates exist).
+    """
     _require_columns(
         visits_df,
         [
@@ -799,7 +1294,28 @@ def extract_turn_ending_non_pot_candidates(
 
     verified_mask = visits_df["verified"].map(_as_bool_or_none).eq(True)
     non_pot_mask = visits_df["ended_with_non_pot_turn_end"].map(_as_bool_or_none).eq(True)
-    selected = visits_df[verified_mask & non_pot_mask].copy()
+
+    selected = pd.DataFrame(columns=visits_df.columns)
+    if require_verified:
+        selected = visits_df[verified_mask & non_pot_mask].copy()
+
+    if selected.empty and (not require_verified or allow_auto_fallback):
+        selected = visits_df[non_pot_mask].copy()
+
+    if selected.empty and (not require_verified or allow_auto_fallback):
+        has_shot_id = visits_df["turn_end_shot_id"].map(_is_non_empty) | visits_df[
+            "end_shot_id"
+        ].map(_is_non_empty)
+        with_shot = visits_df[has_shot_id].copy()
+        if not with_shot.empty:
+            if "is_break_visit" in with_shot.columns and "shot_count" in with_shot.columns:
+                single_break_mask = with_shot["is_break_visit"].map(_as_bool_or_none).eq(
+                    True
+                ) & pd.to_numeric(with_shot["shot_count"], errors="coerce").eq(1)
+                non_single_break = with_shot[~single_break_mask]
+                selected = non_single_break if not non_single_break.empty else with_shot
+            else:
+                selected = with_shot
 
     if selected.empty:
         return pd.DataFrame(columns=CANDIDATE_CLIP_COLUMNS)

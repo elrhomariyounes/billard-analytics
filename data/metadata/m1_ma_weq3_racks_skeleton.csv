@@ -1,0 +1,4 @@
+match_id,cohort,rack_number,breaker,winner,break_shot_id,break_t_sec,break_outcome,is_legal_break,is_completed_frame,eight_ball_on_break_respotted,rack_and_dish,reverse_dish,reverse_dish_player,balls_remaining_at_visit_start,had_ball_in_hand,shot_clock_regime,youtube_t_sec,youtube_url,verified,notes
+ma_weq3_final,morocco,1,,,ma_weq3_final_s0001,13.96,,,,,,,,,,unconfirmed,39006.953,https://www.youtube.com/watch?v=FhgQ-HzvYRE&t=39007s,False,
+ma_weq3_final,morocco,2,,,ma_weq3_final_s0006,186.2,,,,,,,,,,unconfirmed,39179.193,https://www.youtube.com/watch?v=FhgQ-HzvYRE&t=39179s,False,
+ma_weq3_final,morocco,3,,,ma_weq3_final_s0027,721.19,,,,,,,,,,unconfirmed,39714.183,https://www.youtube.com/watch?v=FhgQ-HzvYRE&t=39714s,False,
