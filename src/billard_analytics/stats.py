@@ -1364,12 +1364,13 @@ def summarize_intent_metrics(
 ) -> pd.DataFrame:
     """Summarize adjudicated turn-ending shot intent metrics.
 
-    Automatically deduplicates ``is_duplicate == True`` rows if present and
-    excludes triage key ``"0"`` (``category_code == "not_turn_ending_pot"``)
-    from ``n_adjudicated_clips``, tactical rates, and unforced-miss
-    denominators while reporting ``excluded_not_turn_end_count`` for audit
-    transparency. Supports both regional cohort summaries
-    (``group_cols=("cohort",)``) and per-player breakdowns
+    Automatically deduplicates ``is_duplicate == True`` rows if present,
+    excludes triage key ``"0"`` (``category_code == "not_turn_ending_pot"``),
+    and excludes missing/blank unlabeled rows (``category_code`` empty or
+    ``NaN``) from ``n_adjudicated_clips``, tactical rates, and unforced-miss
+    denominators while reporting ``excluded_not_turn_end_count`` and
+    ``unlabeled_clip_count`` for audit transparency. Supports both regional
+    cohort summaries (``group_cols=("cohort",)``) and per-player breakdowns
     (``group_cols=("cohort", "player")``).
     """
     gcols = _normalize_group_cols(group_cols)
@@ -1381,6 +1382,7 @@ def summarize_intent_metrics(
     out_cols = list(gcols) + [
         "n_adjudicated_clips",
         "excluded_not_turn_end_count",
+        "unlabeled_clip_count",
         "n_unforced_pot_miss",
         "n_intentional_safety",
         "n_intentional_snooker",
@@ -1417,9 +1419,8 @@ def summarize_intent_metrics(
 
     if "category_code" not in df.columns:
         raise ValueError("adjudicated_df must contain 'category_code'.")
-    df["category_code"] = (
-        df["category_code"].fillna("").astype(str).str.strip().str.lower()
-    )
+    norm_cat = df["category_code"].fillna("").astype(str).str.strip().str.lower()
+    df["category_code"] = norm_cat.where(~norm_cat.isin({"nan", "none", "null"}), "")
     if "difficulty_code" in df.columns:
         df["difficulty_code"] = (
             df["difficulty_code"].fillna("").astype(str).str.strip().str.lower()
@@ -1432,9 +1433,11 @@ def summarize_intent_metrics(
     rows: list[dict[str, Any]] = []
 
     for key_map, sub in group_frames:
+        unlabeled_mask = sub["category_code"] == ""
+        n_unlabeled = int(unlabeled_mask.sum())
         excluded_mask = sub["category_code"].isin(EXCLUSION_CATEGORY_CODES)
         n_excluded_not_turn_end = int(excluded_mask.sum())
-        valid_sub = sub.loc[~excluded_mask]
+        valid_sub = sub.loc[~(excluded_mask | unlabeled_mask)]
 
         n_adj = int(len(valid_sub))
         cats = valid_sub["category_code"]
@@ -1492,6 +1495,7 @@ def summarize_intent_metrics(
             {
                 "n_adjudicated_clips": n_adj,
                 "excluded_not_turn_end_count": n_excluded_not_turn_end,
+                "unlabeled_clip_count": n_unlabeled,
                 "n_unforced_pot_miss": n_miss,
                 "n_intentional_safety": n_safe,
                 "n_intentional_snooker": n_snook,

@@ -69,6 +69,7 @@ SHOT_COLUMNS: tuple[str, ...] = (
     "non_cloth_area_settle",
     "ball_area_delta",
     "estimated_balls_potted",
+    "static_ball_disp_px",
 )
 
 FRAME_TRACE_COLUMNS: tuple[str, ...] = (
@@ -78,6 +79,7 @@ FRAME_TRACE_COLUMNS: tuple[str, ...] = (
     "is_main_cam",
     "cloth_ratio",
     "rail_ssim",
+    "outer_anchor_ssim",
     "frame_cut_delta",
     "occluded_frac",
     "motion_energy",
@@ -494,6 +496,10 @@ class MainCamGateConfig:
     dwell_to_occluded: int = 3
     dwell_to_clear: int = 4
     thumb_size: tuple[int, int] = (160, 90)
+    outer_anchor_ssim_clear_min: float = 0.50
+    outer_anchor_ssim_non_main_max: float = 0.42
+    outer_anchor_ssim_instant_cut_max: float = 0.35
+    outer_anchor_hud_exclude_bottom_frac: float = 0.17
 
 
 class MainCamGate:
@@ -533,6 +539,38 @@ class MainCamGate:
         _, self.rail_ring_mask = build_interior_mask(
             self.canonical_size, erode_frac=self.config.rail_ring_frac
         )
+
+        # Build static outer-table anchor mask in thumbnail space (rails, pockets,
+        # and immediate surround outside inner cushion polygon, excluding bottom HUD).
+        tw, th = self.config.thumb_size
+        ref_h, ref_w = ref_frame_bgr.shape[:2]
+        ref_thumb = cv.resize(ref_frame_bgr, (tw, th), interpolation=cv.INTER_AREA)
+        self.ref_thumb_gray = cv.cvtColor(ref_thumb, cv.COLOR_BGR2GRAY).astype(np.float32)
+
+        sx = float(tw) / float(max(1, ref_w))
+        sy = float(th) / float(max(1, ref_h))
+        thumb_corners = np.round(
+            np.column_stack([self.corners_px[:, 0] * sx, self.corners_px[:, 1] * sy])
+        ).astype(np.int32)
+        inner_poly = np.zeros((th, tw), dtype=np.uint8)
+        cv.fillConvexPoly(inner_poly, thumb_corners.reshape(-1, 1, 2), 255)
+
+        ring_r = max(3, int(round(0.16 * float(min(tw, th)))))
+        k_size = 2 * ring_r + 1
+        anchor_kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (k_size, k_size))
+        dilated_poly = cv.dilate(inner_poly, anchor_kernel)
+        outer_mask = cv.bitwise_and(dilated_poly, cv.bitwise_not(inner_poly))
+
+        hud_frac = float(np.clip(self.config.outer_anchor_hud_exclude_bottom_frac, 0.0, 0.5))
+        hud_rows = int(round(th * hud_frac))
+        if hud_rows > 0:
+            outer_mask[th - hud_rows :, :] = 0
+
+        if int(np.count_nonzero(outer_mask)) < 50:
+            outer_mask = cv.bitwise_not(inner_poly)
+            if hud_rows > 0:
+                outer_mask[th - hud_rows :, :] = 0
+        self.outer_anchor_mask = outer_mask
 
         self.state: CameraState = CameraState.MAIN_CAM_CLEAR
         self._initialized: bool = False
@@ -596,6 +634,7 @@ class MainCamGate:
         self,
         cloth_ratio: float,
         rail_ssim: float,
+        outer_anchor_ssim: float,
         frame_cut_delta: float,
         occluded_frac: float,
     ) -> CameraState:
@@ -604,6 +643,11 @@ class MainCamGate:
             0.25,
             min(cfg.cloth_ratio_clear_min, cfg.cloth_ratio_rel_min * self.ref_cloth_ratio),
         )
+
+        # 0. Hard outer-table static anchor gate: catches overhead/close-up cameras
+        #    that share table cloth color but lack the main-angle rails & surround.
+        if outer_anchor_ssim < cfg.outer_anchor_ssim_non_main_max:
+            return CameraState.NON_MAIN_CAM
 
         # 1. Broadcast cut, replay stinger, or alternate-angle / close-up shot.
         sharp_cut_non_main = (
@@ -634,7 +678,8 @@ class MainCamGate:
 
         # 3. Clean unobstructed main camera.
         if (
-            rail_ssim >= cfg.rail_ssim_clear_min
+            outer_anchor_ssim >= cfg.outer_anchor_ssim_clear_min
+            and rail_ssim >= cfg.rail_ssim_clear_min
             and cloth_ratio >= eff_cloth_clear
             and occluded_frac <= cfg.occluded_clear_frac
             and frame_cut_delta < cfg.cut_delta_thresh
@@ -644,7 +689,12 @@ class MainCamGate:
         # Hysteresis dead-band: keep current state to avoid boundary flicker.
         return self.state if self._initialized else CameraState.OCCLUDED
 
-    def _apply_dwell(self, raw_state: CameraState, frame_cut_delta: float) -> CameraState:
+    def _apply_dwell(
+        self,
+        raw_state: CameraState,
+        frame_cut_delta: float,
+        outer_anchor_ssim: float,
+    ) -> CameraState:
         if not self._initialized:
             self.state = raw_state
             self._initialized = True
@@ -665,7 +715,11 @@ class MainCamGate:
 
         cfg = self.config
         if raw_state == CameraState.NON_MAIN_CAM:
-            req = 1 if frame_cut_delta >= cfg.cut_delta_thresh else max(1, cfg.dwell_to_non_main)
+            instant_cut = (
+                frame_cut_delta >= cfg.cut_delta_thresh
+                or outer_anchor_ssim < cfg.outer_anchor_ssim_instant_cut_max
+            )
+            req = 1 if instant_cut else max(1, cfg.dwell_to_non_main)
         elif raw_state == CameraState.OCCLUDED:
             req = max(1, cfg.dwell_to_occluded)
         else:
@@ -700,10 +754,28 @@ class MainCamGate:
             mask=self.rail_ring_mask,
         )
         frame_cut_delta = self._compute_frame_cut_delta(frame_bgr)
+        curr_thumb_gray = self._prev_thumb_gray
+        if curr_thumb_gray is None:
+            outer_anchor_ssim = 0.0
+        elif not np.any(self.outer_anchor_mask > 0):
+            outer_anchor_ssim = 1.0
+        else:
+            outer_anchor_ssim = compute_masked_ssim(
+                self.ref_thumb_gray,
+                curr_thumb_gray,
+                mask=self.outer_anchor_mask,
+                window_size=7,
+            )
         occluded_frac = self._compute_occluded_frac(cloth_mask)
 
-        raw_state = self._classify_raw(cloth_ratio, rail_ssim, frame_cut_delta, occluded_frac)
-        smoothed_state = self._apply_dwell(raw_state, frame_cut_delta)
+        raw_state = self._classify_raw(
+            cloth_ratio,
+            rail_ssim,
+            outer_anchor_ssim,
+            frame_cut_delta,
+            occluded_frac,
+        )
+        smoothed_state = self._apply_dwell(raw_state, frame_cut_delta, outer_anchor_ssim)
 
         return {
             "state": smoothed_state,
@@ -711,6 +783,7 @@ class MainCamGate:
             "is_main_cam": bool(smoothed_state == CameraState.MAIN_CAM_CLEAR),
             "cloth_ratio": cloth_ratio,
             "rail_ssim": rail_ssim,
+            "outer_anchor_ssim": outer_anchor_ssim,
             "frame_cut_delta": frame_cut_delta,
             "occluded_frac": occluded_frac,
         }
@@ -849,25 +922,26 @@ def extract_interior_ball_motion(
     }
 
 
-def _count_interior_ball_non_cloth_px(
+def _extract_interior_ball_non_cloth_mask(
     cloth_mask: np.ndarray,
     interior_mask: np.ndarray,
     border_ring_mask: np.ndarray,
     min_blob_px: int = 40,
-) -> int:
-    """Count non-cloth pixels belonging only to border-disconnected interior blobs.
+) -> tuple[np.ndarray, int]:
+    """Return ``(interior_ball_mask_u8, pixel_count)`` of border-disconnected interior blobs.
 
     Runs ``cv2.connectedComponentsWithStats`` on ``~cloth_mask`` across the full
     canonical table, discards any component touching ``border_ring_mask``
     (eliminating leaning player torso/arm/cue/bridge occlusions) and tiny
-    speckle below ``min_blob_px``, and sums the remaining interior ball/cluster
-    blob areas.
+    speckle below ``min_blob_px``, and returns the binary ``0/255`` mask and
+    total pixel area of the remaining interior ball/cluster blobs.
     """
     cv = _require_cv2()
+    h, w = cloth_mask.shape[:2]
     non_cloth = (cloth_mask == 0).astype(np.uint8)
     n_labels, labels, stats, _ = cv.connectedComponentsWithStats(non_cloth, connectivity=8)
     if n_labels <= 1:
-        return 0
+        return np.zeros((h, w), dtype=np.uint8), 0
 
     keep = np.ones(n_labels, dtype=bool)
     keep[0] = False  # Background (cloth).
@@ -878,14 +952,34 @@ def _count_interior_ball_non_cloth_px(
     areas = stats[:, cv.CC_STAT_AREA]
     keep &= areas >= int(min_blob_px)
     if not np.any(keep):
-        return 0
+        return np.zeros((h, w), dtype=np.uint8), 0
 
     interior_labels = np.unique(labels[interior_mask > 0])
     in_interior = np.zeros(n_labels, dtype=bool)
     in_interior[interior_labels] = True
     keep &= in_interior
 
-    return int(np.sum(areas[keep], dtype=np.int64))
+    if not np.any(keep):
+        return np.zeros((h, w), dtype=np.uint8), 0
+
+    mask_u8 = (keep[labels]).astype(np.uint8) * 255
+    return mask_u8, int(np.sum(areas[keep], dtype=np.int64))
+
+
+def _count_interior_ball_non_cloth_px(
+    cloth_mask: np.ndarray,
+    interior_mask: np.ndarray,
+    border_ring_mask: np.ndarray,
+    min_blob_px: int = 40,
+) -> int:
+    """Count non-cloth pixels belonging only to border-disconnected interior blobs."""
+    _, pixel_count = _extract_interior_ball_non_cloth_mask(
+        cloth_mask,
+        interior_mask,
+        border_ring_mask,
+        min_blob_px=min_blob_px,
+    )
+    return pixel_count
 
 
 # ---------------------------------------------------------------------------
@@ -1167,6 +1261,9 @@ class ShotDetectorConfig:
     ball_area_window_sec: float = 0.60
     ball_pot_drop_frac: float = 0.55
     max_plausible_delta_px: float = 4000.0
+    post_transition_cooldown_sec: float = 0.60
+    min_static_ball_disp_px: float = 350.0
+    min_static_ball_disp_hard_px: float = 180.0
 
 
 def extract_still_intervals(
@@ -1271,6 +1368,7 @@ def detect_shots_from_motion_trace(
     in_motion = False
     t_rest: float | None = None
     rest_had_disruption = False
+    last_non_clear_t: float | None = None
     onset_run = 0
     onset_start_t: float | None = None
     onset_start_state: str = CameraState.MAIN_CAM_CLEAR.value
@@ -1463,6 +1561,7 @@ def detect_shots_from_motion_trace(
                 "non_cloth_area_settle": area_settle,
                 "ball_area_delta": ball_delta,
                 "estimated_balls_potted": est_potted,
+                "static_ball_disp_px": float("nan"),
             }
         )
 
@@ -1476,6 +1575,7 @@ def detect_shots_from_motion_trace(
         if not in_motion:
             if not clear:
                 rest_had_disruption = True
+                last_non_clear_t = t_cur
                 onset_run = 0
                 onset_start_t = None
                 onset_peak_energy = 0.0
@@ -1485,6 +1585,18 @@ def detect_shots_from_motion_trace(
             # Establish initial clean rest timestamp when still on main cam.
             if t_rest is None and energy <= cfg.motion_still_thresh:
                 t_rest = t_cur
+
+            # Suppress residual motion triggers immediately after a camera cut or occlusion.
+            in_cooldown = (
+                last_non_clear_t is not None
+                and (t_cur - last_non_clear_t) < float(cfg.post_transition_cooldown_sec)
+            )
+            if in_cooldown:
+                onset_run = 0
+                onset_start_t = None
+                onset_peak_energy = 0.0
+                onset_peak_blobs = 0
+                continue
 
             if energy >= cfg.motion_onset_thresh and blobs >= cfg.min_onset_blobs:
                 if onset_run == 0:
@@ -1519,6 +1631,7 @@ def detect_shots_from_motion_trace(
             if not clear:
                 # Pause settling during cut/occlusion; if balls already stopped during the
                 # outage, the next shot's t_rest is left-censored and flagged accordingly.
+                last_non_clear_t = t_cur
                 cur_still_start_t = None
                 cur_settle_uncertain = True
                 continue
@@ -1602,8 +1715,8 @@ def merge_chunk_shot_tables(
             winner["active_blob_count"] = max(
                 int(winner["active_blob_count"]), int(loser["active_blob_count"])
             )
-            # If the winning chunk lacked pot-area estimate (e.g., cut off before settle),
-            # adopt the overlapping chunk's valid pot-area diagnostics.
+            # If the winning chunk lacked pot-area or static-displacement diagnostics
+            # (e.g., cut off before settle), adopt the overlapping chunk's valid values.
             if not _is_finite_num(winner.get("estimated_balls_potted")) and _is_finite_num(
                 loser.get("estimated_balls_potted")
             ):
@@ -1615,6 +1728,10 @@ def merge_chunk_shot_tables(
                 ):
                     if col in loser:
                         winner[col] = loser[col]
+            if not _is_finite_num(winner.get("static_ball_disp_px")) and _is_finite_num(
+                loser.get("static_ball_disp_px")
+            ):
+                winner["static_ball_disp_px"] = loser["static_ball_disp_px"]
             kept_rows[-1] = winner
         else:
             kept_rows.append(row)
@@ -1662,6 +1779,123 @@ def _resolve_checkpoint_format(requested: str) -> str:
                 )
                 return "csv"
     return fmt
+
+
+def _apply_static_ball_displacement_gate(
+    shots_df: pd.DataFrame,
+    clear_mask_times: Sequence[float],
+    clear_packed_masks: Sequence[np.ndarray],
+    config: ShotDetectorConfig | None = None,
+    scale_px: float = 16.0,
+    match_id: str = "",
+    chunk_id: int = 0,
+) -> pd.DataFrame:
+    """Annotate ``static_ball_disp_px`` and drop no-ball-moved false triggers.
+
+    Compares the majority pre-shot interior ball bitmask against the majority
+    post-settle bitmask. Never drops candidates when either clear window lacks
+    a mask (e.g., camera cut or occlusion), leaving ``static_ball_disp_px = NaN``.
+    """
+    if shots_df.empty:
+        return _empty_shots_df()
+
+    cfg = config or ShotDetectorConfig()
+    if not clear_mask_times or not clear_packed_masks:
+        out = shots_df.copy()
+        if "static_ball_disp_px" not in out.columns:
+            out["static_ball_disp_px"] = float("nan")
+        return out.reindex(columns=list(SHOT_COLUMNS))
+
+    mask_times = np.asarray(clear_mask_times, dtype=np.float64)
+    win = max(0.05, float(cfg.ball_area_window_sec))
+
+    def _majority_mask(t0: float, t1: float, inclusive_right: bool = True) -> np.ndarray | None:
+        i0 = int(np.searchsorted(mask_times, t0, side="left"))
+        i1 = int(np.searchsorted(mask_times, t1, side="right" if inclusive_right else "left"))
+        if i1 <= i0:
+            return None
+        packed_slice = np.stack(clear_packed_masks[i0:i1], axis=0)
+        unpacked = np.unpackbits(packed_slice, axis=1)
+        return (np.sum(unpacked, axis=0) * 2) >= unpacked.shape[0]
+
+    kept_rows: list[dict[str, Any]] = []
+    carried_t_rest: Any = None
+    carried_censored: bool = False
+    for row in shots_df.to_dict(orient="records"):
+        t_vis = float(row["t_visual_onset"])
+        t_settle = float(row["t_settle"])
+        t_rest = row.get("t_rest")
+
+        rest_start = t_vis - 2.5
+        if t_rest is not None:
+            try:
+                t_rest_f = float(t_rest)
+                if np.isfinite(t_rest_f):
+                    rest_start = max(t_rest_f, rest_start)
+            except (TypeError, ValueError):
+                pass
+        rest_end = t_vis - 0.35
+
+        pre_mask = (
+            _majority_mask(rest_start, rest_end, inclusive_right=True)
+            if rest_end > rest_start
+            else None
+        )
+        if pre_mask is None:
+            pre_mask = _majority_mask(t_vis - win, t_vis, inclusive_right=False)
+
+        post_mask = _majority_mask(t_settle, t_settle + win, inclusive_right=True)
+
+        if pre_mask is not None and post_mask is not None:
+            disp_px = float(np.count_nonzero(pre_mask ^ post_mask) * float(scale_px))
+            row["static_ball_disp_px"] = disp_px
+            timing_src = str(row.get("timing_source", "visual_only"))
+            drop_shot = (disp_px < float(cfg.min_static_ball_disp_hard_px)) or (
+                disp_px < float(cfg.min_static_ball_disp_px) and timing_src == "visual_only"
+            )
+            if drop_shot:
+                if carried_t_rest is None:
+                    carried_t_rest = row.get("t_rest", float("nan"))
+                carried_censored = carried_censored or bool(row.get("timing_censored", False))
+                continue
+        else:
+            row["static_ball_disp_px"] = float("nan")
+
+        # If an immediately preceding false trigger was dropped, restore the earlier
+        # true t_rest onto this real shot so shot_pace_sec is not truncated.
+        if carried_t_rest is not None:
+            row["t_rest"] = carried_t_rest
+            merged_censored = bool(carried_censored or row.get("timing_censored", False))
+            try:
+                c_rest_f = float(carried_t_rest)
+                rest_finite = bool(np.isfinite(c_rest_f))
+            except (TypeError, ValueError):
+                c_rest_f = float("nan")
+                rest_finite = False
+            if merged_censored or not rest_finite:
+                row["timing_censored"] = True
+                row["shot_pace_sec"] = float("nan")
+            else:
+                pace = float(row["t_strike"]) - c_rest_f
+                if pace < 0.0:
+                    row["timing_censored"] = True
+                    row["shot_pace_sec"] = float("nan")
+                else:
+                    row["timing_censored"] = False
+                    row["shot_pace_sec"] = pace
+            carried_t_rest = None
+            carried_censored = False
+
+        kept_rows.append(row)
+
+    if not kept_rows:
+        return _empty_shots_df()
+
+    prefix = f"{match_id}_c{int(chunk_id):04d}_s" if match_id else f"c{int(chunk_id):04d}_s"
+    for idx, row in enumerate(kept_rows, start=1):
+        row["shot_id"] = f"{prefix}{idx:04d}"
+
+    return pd.DataFrame(kept_rows, columns=list(SHOT_COLUMNS))
 
 
 def process_video_chunk(
@@ -1721,6 +1955,8 @@ def process_video_chunk(
 
         cap.set(cv.CAP_PROP_POS_FRAMES, start_frame)
         frame_rows: list[dict[str, Any]] = []
+        clear_mask_times: list[float] = []
+        clear_packed_masks: list[np.ndarray] = []
         prev_clear_warped: np.ndarray | None = None
 
         frame_idx = start_frame
@@ -1730,19 +1966,25 @@ def process_video_chunk(
                 break
 
             if (frame_idx - start_frame) % step == 0:
+                t_sec = float(frame_idx) / fps
                 warped = warp_table_frame(frame_bgr, gate.homography, gate.canonical_size)
                 gate_diag = gate.update(frame_bgr, warped_bgr=warped)
 
                 if gate_diag["is_main_cam"]:
-                    interior_non_cloth_px = (
-                        _count_interior_ball_non_cloth_px(
+                    if gate.last_cloth_mask is not None:
+                        ball_mask_u8, interior_non_cloth_px = _extract_interior_ball_non_cloth_mask(
                             gate.last_cloth_mask,
                             interior_mask,
                             border_ring_mask,
                         )
-                        if gate.last_cloth_mask is not None
-                        else 0
-                    )
+                        small_mask = cv.resize(
+                            ball_mask_u8, (160, 80), interpolation=cv.INTER_NEAREST
+                        )
+                        clear_mask_times.append(t_sec)
+                        clear_packed_masks.append(np.packbits((small_mask > 0).reshape(-1)))
+                    else:
+                        interior_non_cloth_px = 0
+
                     if prev_clear_warped is not None:
                         motion_diag = extract_interior_ball_motion(
                             prev_clear_warped,
@@ -1773,11 +2015,12 @@ def process_video_chunk(
                 frame_rows.append(
                     {
                         "frame_idx": int(frame_idx),
-                        "t_sec": float(frame_idx) / fps,
+                        "t_sec": t_sec,
                         "camera_state": gate_diag["state"].value,
                         "is_main_cam": bool(gate_diag["is_main_cam"]),
                         "cloth_ratio": float(gate_diag["cloth_ratio"]),
                         "rail_ssim": float(gate_diag["rail_ssim"]),
+                        "outer_anchor_ssim": float(gate_diag["outer_anchor_ssim"]),
                         "frame_cut_delta": float(gate_diag["frame_cut_delta"]),
                         "occluded_frac": float(gate_diag["occluded_frac"]),
                         "motion_energy": float(motion_diag["motion_energy"]),
@@ -1825,6 +2068,16 @@ def process_video_chunk(
         source_offset_sec=source_offset_sec,
         youtube_id=youtube_id,
         config=shot_config,
+    )
+    mask_scale_px = float(gate.canonical_size[0] * gate.canonical_size[1]) / float(160 * 80)
+    shots_df = _apply_static_ball_displacement_gate(
+        shots_df=shots_df,
+        clear_mask_times=clear_mask_times,
+        clear_packed_masks=clear_packed_masks,
+        config=shot_config,
+        scale_px=mask_scale_px,
+        match_id=match_id,
+        chunk_id=chunk_id,
     )
     return shots_df, frame_df
 
@@ -2150,10 +2403,17 @@ def render_diagnostic_overlay(
     header_h = 54
     header = np.full((header_h, total_w, 3), banner_bgr, dtype=np.uint8)
 
+    anchor_val = gate_diag.get("outer_anchor_ssim")
+    anchor_part = (
+        f" | anchor={float(anchor_val):.2f}"
+        if anchor_val is not None and np.isfinite(float(anchor_val))
+        else ""
+    )
     line1 = (
         f"STATE: {state_str} | is_main_cam={bool(gate_diag.get('is_main_cam', False))} | "
         f"cloth={float(gate_diag.get('cloth_ratio', 0.0)):.2f} | "
-        f"rail_ssim={float(gate_diag.get('rail_ssim', 0.0)):.2f} | "
+        f"rail_ssim={float(gate_diag.get('rail_ssim', 0.0)):.2f}"
+        f"{anchor_part} | "
         f"cut={float(gate_diag.get('frame_cut_delta', 0.0)):.2f} | "
         f"occ={float(gate_diag.get('occluded_frac', 0.0)):.2f}"
     )

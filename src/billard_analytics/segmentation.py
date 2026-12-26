@@ -611,7 +611,11 @@ def extract_scorebug_telemetry(
                         gray_r = cv2.cvtColor(crop_r, cv2.COLOR_BGR2GRAY)
                         b_left = float(np.mean(gray_l))
                         b_right = float(np.mean(gray_r))
-                        if abs(b_left - b_right) >= 18.0 and max(b_left, b_right) >= 40.0:
+                        if (
+                            abs(b_left - b_right) >= 18.0
+                            and max(b_left, b_right) >= 40.0
+                            and min(b_left, b_right) <= 45.0
+                        ):
                             active_idx = 0 if b_left > b_right else 1
                 active_players.append(active_idx)
 
@@ -648,13 +652,35 @@ def extract_scorebug_telemetry(
     smooth_left = _smooth_int_series(raw_left, window=5)
     smooth_right = _smooth_int_series(raw_right, window=5)
 
+    # 3-sample temporal smoothing on active_player_idx (only flip when >=2 of 3 valid agree).
+    smooth_active: list[int | None] = []
+    valid_history: list[int] = []
+    committed_active: int | None = None
+    for ap in active_players:
+        if ap is None:
+            smooth_active.append(None)
+            continue
+        valid_history.append(int(ap))
+        if len(valid_history) > 3:
+            valid_history.pop(0)
+        if committed_active is None:
+            if valid_history.count(int(ap)) >= 2:
+                committed_active = int(ap)
+            smooth_active.append(committed_active)
+        elif int(ap) != committed_active:
+            if valid_history.count(int(ap)) >= 2:
+                committed_active = int(ap)
+            smooth_active.append(committed_active)
+        else:
+            smooth_active.append(committed_active)
+
     score_changed: list[bool] = []
     turn_changed: list[bool] = []
     prev_total: int | None = None
     prev_active: int | None = None
     prev_clock: int | None = None
 
-    for sl, sr, ap, sc in zip(smooth_left, smooth_right, active_players, shot_clocks):
+    for sl, sr, ap, sc in zip(smooth_left, smooth_right, smooth_active, shot_clocks):
         sc_flag = False
         if sl is not None and sr is not None:
             total = sl + sr
@@ -679,7 +705,7 @@ def extract_scorebug_telemetry(
             "t_sec": t_secs,
             "score_left": smooth_left,
             "score_right": smooth_right,
-            "active_player_idx": active_players,
+            "active_player_idx": smooth_active,
             "shot_clock_val": shot_clocks,
             "score_changed": score_changed,
             "turn_changed": turn_changed,
