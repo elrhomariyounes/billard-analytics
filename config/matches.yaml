@@ -29,6 +29,24 @@ milestone_1_slices:
     start_sec: 38993
     end_sec: 39893
 
+milestone_2_slices:
+  - slice_id: "m2_uk_masters"
+    match_id: "uk_up_masters_2026_final"
+    youtube_id: "vMYuTdOv0T4"
+    start: "00:35:00"
+    end: "00:50:00"
+    start_sec: 2100
+    end_sec: 3000
+    notes: "Milestone 2 out-of-sample hardening slice (mid-match UK Final)"
+  - slice_id: "m2_ma_weq3"
+    match_id: "ma_weq3_final"
+    youtube_id: "FhgQ-HzvYRE"
+    start: "11:15:00"
+    end: "11:30:00"
+    start_sec: 40500
+    end_sec: 41400
+    notes: "Milestone 2 out-of-sample hardening slice (mid-match Moroccan WEQ3 Final)"
+
 matches:
   uk_up_masters_2026_final:
     cohort: "europe_uk"

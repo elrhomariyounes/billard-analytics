@@ -145,7 +145,11 @@ def _ensure_cluster_col(df: pd.DataFrame, cluster_col: str) -> pd.DataFrame:
 def _iter_groups(
     df: pd.DataFrame, group_cols: tuple[str, ...]
 ) -> list[tuple[dict[str, Any], pd.DataFrame]]:
-    """Iterate deterministically over ``group_cols`` (or whole DataFrame if empty)."""
+    """Iterate deterministically over ``group_cols`` (or whole DataFrame if empty).
+
+    Handles both pandas 1.x and pandas 2.x ``groupby`` key conventions so single
+    grouping columns ALWAYS unpack to scalar values (never 1-tuples).
+    """
     if not group_cols:
         return [({}, df)]
     missing = [c for c in group_cols if c not in df.columns]
@@ -154,11 +158,12 @@ def _iter_groups(
     if df.empty:
         return []
     groups: list[tuple[dict[str, Any], pd.DataFrame]] = []
-    for keys, sub in df.groupby(list(group_cols), dropna=False, sort=True):
+    groupby_by: Any = group_cols[0] if len(group_cols) == 1 else list(group_cols)
+    for keys, sub in df.groupby(groupby_by, dropna=False, sort=True):
         if len(group_cols) == 1:
-            key_tuple = (keys,)
+            key_tuple = keys if isinstance(keys, tuple) and len(keys) == 1 else (keys,)
         else:
-            key_tuple = keys
+            key_tuple = keys if isinstance(keys, tuple) else (keys,)
         groups.append((dict(zip(group_cols, key_tuple)), sub))
     return groups
 
@@ -1849,3 +1854,105 @@ def build_evidence_ledger(
             kind="mergesort",
         ).reset_index(drop=True)
     return ledger
+
+
+# ---------------------------------------------------------------------------
+# 9. Timing & Signal Quality Audit
+# ---------------------------------------------------------------------------
+
+
+def summarize_timing_quality(
+    shots_df: pd.DataFrame,
+    group_cols: tuple[str, ...] = ("match_id",),
+) -> pd.DataFrame:
+    """Summarize kinematics timing, audio-snap, censoring, and pot-delta quality.
+
+    Useful for Milestone 1/2 parity audits comparing UK vs. Moroccan broadcasts
+    on audio-snap rate, SNR, camera-cut censoring, valid pace availability, and
+    (when ``estimated_balls_potted`` is present) deterministic pot classification.
+    """
+    gcols = _normalize_group_cols(group_cols)
+    has_pot_est = "estimated_balls_potted" in shots_df.columns
+
+    out_cols = list(gcols) + [
+        "n_shots",
+        "n_audio_snapped",
+        "audio_snap_rate",
+        "n_visual_only",
+        "median_audio_snr_db",
+        "n_timing_censored",
+        "timing_censored_rate",
+        "n_valid_pace",
+    ]
+    if has_pot_est:
+        out_cols.extend(["n_est_non_pot", "n_est_pot", "n_est_pot_uncertain"])
+
+    if shots_df.empty:
+        return pd.DataFrame(columns=out_cols)
+
+    df = shots_df.copy()
+    rows: list[dict[str, Any]] = []
+
+    for key_map, sub in _iter_groups(df, gcols):
+        n_shots = int(len(sub))
+
+        if "timing_source" in sub.columns:
+            tsrc = sub["timing_source"].fillna("").astype(str).str.strip().str.lower()
+            n_audio_snapped = int((tsrc == "visual_audio_snap").sum())
+            n_visual_only = int((tsrc == "visual_only").sum())
+        else:
+            n_audio_snapped = 0
+            n_visual_only = 0
+
+        if "audio_snr_db" in sub.columns:
+            snr = pd.to_numeric(sub["audio_snr_db"], errors="coerce").to_numpy(dtype=float)
+            snr_fin = snr[np.isfinite(snr)]
+            med_snr = float(np.median(snr_fin)) if snr_fin.size > 0 else float(np.nan)
+        else:
+            med_snr = float(np.nan)
+
+        if "timing_censored" in sub.columns:
+            censored = _coerce_bool_series(sub["timing_censored"], default=False)
+        else:
+            censored = pd.Series(False, index=sub.index)
+        n_censored = int(censored.sum())
+
+        if "shot_pace_sec" in sub.columns:
+            pace = pd.to_numeric(sub["shot_pace_sec"], errors="coerce")
+        elif {"t_strike", "t_rest"}.issubset(sub.columns):
+            pace = pd.to_numeric(sub["t_strike"], errors="coerce") - pd.to_numeric(
+                sub["t_rest"], errors="coerce"
+            )
+        else:
+            pace = pd.Series(np.nan, index=sub.index)
+        pace_arr = pace.to_numpy(dtype=float)
+        n_valid_pace = int(
+            (np.isfinite(pace_arr) & (pace_arr > 0.0) & (~censored.to_numpy(dtype=bool))).sum()
+        )
+
+        row: dict[str, Any] = dict(key_map)
+        row.update(
+            {
+                "n_shots": n_shots,
+                "n_audio_snapped": n_audio_snapped,
+                "audio_snap_rate": (n_audio_snapped / n_shots) if n_shots > 0 else float(np.nan),
+                "n_visual_only": n_visual_only,
+                "median_audio_snr_db": med_snr,
+                "n_timing_censored": n_censored,
+                "timing_censored_rate": (n_censored / n_shots) if n_shots > 0 else float(np.nan),
+                "n_valid_pace": n_valid_pace,
+            }
+        )
+
+        if has_pot_est:
+            pot_vals = pd.to_numeric(sub["estimated_balls_potted"], errors="coerce").to_numpy(
+                dtype=float
+            )
+            fin_pot = np.isfinite(pot_vals) & (pot_vals >= 0.0)
+            row["n_est_non_pot"] = int((fin_pot & (pot_vals == 0.0)).sum())
+            row["n_est_pot"] = int((fin_pot & (pot_vals >= 1.0)).sum())
+            row["n_est_pot_uncertain"] = int((~fin_pot).sum())
+
+        rows.append(row)
+
+    return pd.DataFrame(rows, columns=out_cols)

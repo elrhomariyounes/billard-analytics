@@ -28,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from typing import Any, Sequence
 import warnings
 
@@ -64,6 +65,10 @@ SHOT_COLUMNS: tuple[str, ...] = (
     "active_blob_count",
     "youtube_t_sec",
     "youtube_url",
+    "non_cloth_area_rest",
+    "non_cloth_area_settle",
+    "ball_area_delta",
+    "estimated_balls_potted",
 )
 
 FRAME_TRACE_COLUMNS: tuple[str, ...] = (
@@ -79,6 +84,7 @@ FRAME_TRACE_COLUMNS: tuple[str, ...] = (
     "active_blob_count",
     "ball_pixel_count",
     "border_rejected_area_frac",
+    "interior_non_cloth_px",
 )
 
 __all__ = [
@@ -534,6 +540,7 @@ class MainCamGate:
         self._pending_count: int = 0
         self._prev_thumb_gray: np.ndarray | None = None
         self._prev_thumb_hist: np.ndarray | None = None
+        self.last_cloth_mask: np.ndarray | None = None
 
     def reset(self, initial_state: CameraState = CameraState.MAIN_CAM_CLEAR) -> None:
         """Reset temporal hysteresis and previous-frame cut-delta buffers."""
@@ -543,6 +550,7 @@ class MainCamGate:
         self._pending_count = 0
         self._prev_thumb_gray = None
         self._prev_thumb_hist = None
+        self.last_cloth_mask = None
 
     def _compute_frame_cut_delta(self, frame_bgr: np.ndarray) -> float:
         cv = _require_cv2()
@@ -683,6 +691,7 @@ class MainCamGate:
         )
         warped_gray = cv.cvtColor(warped, cv.COLOR_BGR2GRAY)
         cloth_mask = compute_cloth_mask(warped, self.cloth_hsv_range)
+        self.last_cloth_mask = cloth_mask
 
         cloth_ratio = float(np.mean(cloth_mask > 0))
         rail_ssim = compute_masked_ssim(
@@ -1115,6 +1124,9 @@ class ShotDetectorConfig:
     audio_snr_threshold_db: float = 6.0
     rolling_floor_window_sec: float = 30.0
     rolling_floor_percentile: float = 50.0
+    typical_ball_area_px: float = 210.0
+    ball_area_window_sec: float = 0.40
+    ball_pot_drop_frac: float = 0.65
 
 
 def extract_still_intervals(
@@ -1192,6 +1204,12 @@ def detect_shots_from_motion_trace(
     is_main = df["is_main_cam"].to_numpy(dtype=bool) & (states == CameraState.MAIN_CAM_CLEAR.value)
     energy_arr = df["motion_energy"].to_numpy(dtype=np.float64)
     blobs_arr = df["active_blob_count"].to_numpy(dtype=np.int64)
+    has_non_cloth = "interior_non_cloth_px" in df.columns
+    non_cloth_arr = (
+        pd.to_numeric(df["interior_non_cloth_px"], errors="coerce").to_numpy(dtype=np.float64)
+        if has_non_cloth
+        else None
+    )
 
     eff_floor = ambient_floor
     if flux is not None and flux_times is not None and eff_floor is None:
@@ -1236,6 +1254,67 @@ def detect_shots_from_motion_trace(
             return False
         return bool(np.any(~is_main[lo:hi]))
 
+    def _compute_pot_area_diagnostics(
+        t_vis: float,
+        t_settle_val: float,
+        settle_uncertain: bool,
+        strike_state: str,
+    ) -> tuple[float, float, float, float]:
+        """Compute rest/settle interior non-cloth pixel medians and conservative pot estimate."""
+        if not has_non_cloth or non_cloth_arr is None:
+            return float("nan"), float("nan"), float("nan"), float("nan")
+
+        win = max(0.05, float(cfg.ball_area_window_sec))
+
+        # Rest window: last ~0.4s of clear frames strictly prior to visual onset.
+        r_lo = int(np.searchsorted(t_arr, t_vis - win, side="left"))
+        r_hi = int(np.searchsorted(t_arr, t_vis, side="left"))
+        if r_hi > r_lo:
+            r_clear = is_main[r_lo:r_hi]
+            r_vals = non_cloth_arr[r_lo:r_hi][r_clear]
+            r_vals = r_vals[np.isfinite(r_vals)]
+            rest_all_clear = bool(np.all(r_clear)) and r_vals.size > 0
+            area_rest = float(np.median(r_vals)) if r_vals.size > 0 else float("nan")
+        else:
+            rest_all_clear = False
+            area_rest = float("nan")
+
+        # Settle window: first ~0.4s of clear frames starting at t_settle.
+        s_lo = int(np.searchsorted(t_arr, t_settle_val, side="left"))
+        s_hi = int(np.searchsorted(t_arr, t_settle_val + win, side="right"))
+        if s_hi > s_lo:
+            s_clear = is_main[s_lo:s_hi]
+            s_vals = non_cloth_arr[s_lo:s_hi][s_clear]
+            s_vals = s_vals[np.isfinite(s_vals)]
+            settle_all_clear = bool(np.all(s_clear)) and s_vals.size > 0
+            area_settle = float(np.median(s_vals)) if s_vals.size > 0 else float("nan")
+        else:
+            settle_all_clear = False
+            area_settle = float("nan")
+
+        if np.isfinite(area_rest) and np.isfinite(area_settle):
+            delta = float(area_settle - area_rest)
+        else:
+            delta = float("nan")
+
+        both_clear = (
+            rest_all_clear
+            and settle_all_clear
+            and (not settle_uncertain)
+            and (strike_state == CameraState.MAIN_CAM_CLEAR.value)
+            and np.isfinite(delta)
+            and cfg.typical_ball_area_px > 0.0
+        )
+        if not both_clear:
+            est_potted = float("nan")
+        elif delta <= -(float(cfg.typical_ball_area_px) * float(cfg.ball_pot_drop_frac)):
+            raw_est = int(round(-delta / float(cfg.typical_ball_area_px)))
+            est_potted = float(min(6, max(0, raw_est)))
+        else:
+            est_potted = 0.0
+
+        return area_rest, area_settle, delta, est_potted
+
     def _emit_or_merge_shot(t_settle: float) -> None:
         nonlocal shots
         duration = t_settle - cur_t_vis
@@ -1278,10 +1357,28 @@ def detect_shots_from_motion_trace(
         # Merge closely spaced double-triggers within min_shot_gap_sec.
         if shots and (t_strike - float(shots[-1]["t_strike"])) < cfg.min_shot_gap_sec:
             prev = shots[-1]
-            prev["t_settle"] = max(float(prev["t_settle"]), float(t_settle))
+            new_settle = max(float(prev["t_settle"]), float(t_settle))
+            prev["t_settle"] = new_settle
             prev["peak_motion_energy"] = max(float(prev["peak_motion_energy"]), float(cur_peak_energy))
             prev["active_blob_count"] = max(int(prev["active_blob_count"]), int(cur_peak_blobs))
+            a_rest, a_settle, b_delta, est_pot = _compute_pot_area_diagnostics(
+                float(prev["t_visual_onset"]),
+                new_settle,
+                cur_settle_uncertain,
+                str(prev["camera_state_at_strike"]),
+            )
+            prev["non_cloth_area_rest"] = a_rest
+            prev["non_cloth_area_settle"] = a_settle
+            prev["ball_area_delta"] = b_delta
+            prev["estimated_balls_potted"] = est_pot
             return
+
+        area_rest, area_settle, ball_delta, est_potted = _compute_pot_area_diagnostics(
+            cur_t_vis,
+            t_settle,
+            cur_settle_uncertain,
+            cur_strike_state,
+        )
 
         yt_t = float(source_offset_sec) + t_strike
         shots.append(
@@ -1302,6 +1399,10 @@ def detect_shots_from_motion_trace(
                 "active_blob_count": int(cur_peak_blobs),
                 "youtube_t_sec": yt_t,
                 "youtube_url": _build_youtube_url(youtube_id, yt_t),
+                "non_cloth_area_rest": area_rest,
+                "non_cloth_area_settle": area_settle,
+                "ball_area_delta": ball_delta,
+                "estimated_balls_potted": est_potted,
             }
         )
 
@@ -1423,23 +1524,38 @@ def merge_chunk_shot_tables(
                 1 if str(row["timing_source"]) == "visual_audio_snap" else 0,
                 float(row["audio_snr_db"]) if np.isfinite(row["audio_snr_db"]) else -1e9,
             )
+            def _is_finite_num(val: Any) -> bool:
+                try:
+                    return bool(val is not None and np.isfinite(float(val)))
+                except (TypeError, ValueError):
+                    return False
+
             if cur_score > prev_score:
-                row["t_settle"] = max(float(row["t_settle"]), float(prev["t_settle"]))
-                row["peak_motion_energy"] = max(
-                    float(row["peak_motion_energy"]), float(prev["peak_motion_energy"])
-                )
-                row["active_blob_count"] = max(
-                    int(row["active_blob_count"]), int(prev["active_blob_count"])
-                )
-                kept_rows[-1] = row
+                winner, loser = row, prev
             else:
-                prev["t_settle"] = max(float(prev["t_settle"]), float(row["t_settle"]))
-                prev["peak_motion_energy"] = max(
-                    float(prev["peak_motion_energy"]), float(row["peak_motion_energy"])
-                )
-                prev["active_blob_count"] = max(
-                    int(prev["active_blob_count"]), int(row["active_blob_count"])
-                )
+                winner, loser = prev, row
+
+            winner["t_settle"] = max(float(winner["t_settle"]), float(loser["t_settle"]))
+            winner["peak_motion_energy"] = max(
+                float(winner["peak_motion_energy"]), float(loser["peak_motion_energy"])
+            )
+            winner["active_blob_count"] = max(
+                int(winner["active_blob_count"]), int(loser["active_blob_count"])
+            )
+            # If the winning chunk lacked pot-area estimate (e.g., cut off before settle),
+            # adopt the overlapping chunk's valid pot-area diagnostics.
+            if not _is_finite_num(winner.get("estimated_balls_potted")) and _is_finite_num(
+                loser.get("estimated_balls_potted")
+            ):
+                for col in (
+                    "non_cloth_area_rest",
+                    "non_cloth_area_settle",
+                    "ball_area_delta",
+                    "estimated_balls_potted",
+                ):
+                    if col in loser:
+                        winner[col] = loser[col]
+            kept_rows[-1] = winner
         else:
             kept_rows.append(row)
 
@@ -1541,6 +1657,7 @@ def process_video_chunk(
         interior_mask, border_ring_mask = build_interior_mask(
             gate.canonical_size, erode_frac=erode_frac
         )
+        interior_bool = interior_mask > 0
         m_kwargs = dict(motion_kwargs or {})
 
         cap.set(cv.CAP_PROP_POS_FRAMES, start_frame)
@@ -1558,6 +1675,11 @@ def process_video_chunk(
                 gate_diag = gate.update(frame_bgr, warped_bgr=warped)
 
                 if gate_diag["is_main_cam"]:
+                    interior_non_cloth_px = (
+                        int(np.count_nonzero((gate.last_cloth_mask == 0) & interior_bool))
+                        if gate.last_cloth_mask is not None
+                        else 0
+                    )
                     if prev_clear_warped is not None:
                         motion_diag = extract_interior_ball_motion(
                             prev_clear_warped,
@@ -1577,6 +1699,7 @@ def process_video_chunk(
                 else:
                     # Reset previous clear frame across cuts/occlusions to avoid false spikes on return.
                     prev_clear_warped = None
+                    interior_non_cloth_px = 0
                     motion_diag = {
                         "motion_energy": 0.0,
                         "active_blob_count": 0,
@@ -1600,6 +1723,7 @@ def process_video_chunk(
                         "border_rejected_area_frac": float(
                             motion_diag["border_rejected_area_frac"]
                         ),
+                        "interior_non_cloth_px": interior_non_cloth_px,
                     }
                 )
             frame_idx += 1
@@ -1669,6 +1793,7 @@ def run_match_kinematics_chunked(
     checkpoint_format: str = "parquet",
     overwrite: bool = False,
     repo_dir: str | Path | None = None,
+    verbose: bool = True,
 ) -> pd.DataFrame:
     """Run idempotent 10-minute chunked kinematics with Colab-resume checkpointing.
 
@@ -1733,6 +1858,10 @@ def run_match_kinematics_chunked(
     chunks_computed = 0
     chunks_skipped = 0
 
+    n_chunks = len(chunk_specs)
+    log_label = str(match_id or Path(video_path).stem)
+    t_match_start = time.monotonic()
+
     for cid, c_start, c_end in chunk_specs:
         shots_path = out_dir / f"chunk_{cid:04d}_shots.{ext}"
         frames_path = out_dir / f"chunk_{cid:04d}_frames.{ext}"
@@ -1741,7 +1870,22 @@ def run_match_kinematics_chunked(
             c_shots = _read_table(shots_path)
             status = "skipped_cached"
             chunks_skipped += 1
+            if verbose:
+                ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                print(
+                    f"[{ts}Z] [kinematics] {log_label} chunk {cid + 1}/{n_chunks} "
+                    f"({c_start:.0f}-{c_end:.0f}s): skipped (cached, {len(c_shots)} shots)",
+                    flush=True,
+                )
         else:
+            t_chunk_start = time.monotonic()
+            if verbose:
+                ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                print(
+                    f"[{ts}Z] [kinematics] {log_label} chunk {cid + 1}/{n_chunks} "
+                    f"({c_start:.0f}-{c_end:.0f}s): processing...",
+                    flush=True,
+                )
             if audio_samples is None and wav_path is not None and Path(wav_path).exists():
                 audio_samples, audio_sr = load_mono_wav(wav_path)
 
@@ -1769,6 +1913,14 @@ def run_match_kinematics_chunked(
             _write_table_atomic(c_frames, frames_path, fmt)
             status = "computed"
             chunks_computed += 1
+            if verbose:
+                elapsed = time.monotonic() - t_chunk_start
+                ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                print(
+                    f"[{ts}Z] [kinematics] {log_label} chunk {cid + 1}/{n_chunks} "
+                    f"({c_start:.0f}-{c_end:.0f}s): done in {elapsed:.1f}s ({len(c_shots)} shots)",
+                    flush=True,
+                )
 
         chunk_shot_dfs.append(c_shots)
         chunk_records.append(
@@ -1789,6 +1941,15 @@ def run_match_kinematics_chunked(
         match_id=match_id,
         dedup_tol_sec=dedup_tol,
     )
+    if verbose:
+        total_elapsed = time.monotonic() - t_match_start
+        ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        print(
+            f"[{ts}Z] [kinematics] {log_label} complete in {total_elapsed:.1f}s: "
+            f"{len(merged_shots_df)} merged shots "
+            f"({chunks_computed} computed, {chunks_skipped} cached)",
+            flush=True,
+        )
 
     merged_stem = f"{match_id}_shots" if match_id else "merged_shots"
     merged_csv_path = out_dir / f"{merged_stem}.csv"

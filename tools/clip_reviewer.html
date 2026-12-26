@@ -616,20 +616,53 @@
       margin-top: -2px;
       padding: 10px 11px;
       border-radius: var(--radius-sm);
-      border: 1px solid var(--amber-border);
-      background: rgba(227, 160, 8, 0.08);
+      border: 1.5px solid var(--amber-border);
+      background: rgba(227, 160, 8, 0.14);
     }
 
     .difficulty-box.visible {
       display: flex;
     }
 
+    .difficulty-box.awaiting {
+      box-shadow: 0 0 0 2px rgba(227, 160, 8, 0.28);
+    }
+
+    @keyframes diffPulse {
+      0%, 100% { border-color: var(--amber-border); box-shadow: 0 0 0 0 rgba(227, 160, 8, 0.35); }
+      50% { border-color: #ffd166; box-shadow: 0 0 0 3px rgba(227, 160, 8, 0.18); }
+    }
+
+    .difficulty-box.awaiting .diff-btn {
+      animation: diffPulse 1.4s ease-in-out infinite;
+    }
+
     .difficulty-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffd166;
+      line-height: 1.35;
+    }
+
+    .export-summary-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 12px;
-      font-weight: 600;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .export-summary-bar .sum-warn {
       color: #f6c453;
     }
 
@@ -1012,6 +1045,10 @@
           <textarea id="notesInput" placeholder="Optional edge-case note (hotkeys paused while typing)..." disabled></textarea>
         </div>
 
+        <div class="export-summary-bar" id="exportSummaryBar" aria-live="polite">
+          <span>Misses: 0 &middot; Safe/Snook/2W/Esc: 0 &middot; Excluded(0): 0 &middot; Unlabeled: 0</span>
+        </div>
+
         <div class="rubric-footer">
           <span class="autosave-text" id="autosaveStatus">No active bundle</span>
           <button type="button" class="btn-sm" id="btnClearLabel" disabled title="Remove label from current clip">Clear Label</button>
@@ -1126,6 +1163,7 @@
         diffButtons: Array.from(document.querySelectorAll(".diff-btn")),
         btnCancelDifficulty: document.getElementById("btnCancelDifficulty"),
         notesInput: document.getElementById("notesInput"),
+        exportSummaryBar: document.getElementById("exportSummaryBar"),
         autosaveStatus: document.getElementById("autosaveStatus"),
         btnClearLabel: document.getElementById("btnClearLabel"),
         filterAll: document.getElementById("filterAll"),
@@ -1591,12 +1629,38 @@
         return count;
       }
 
+      function computeBreakdown() {
+        let misses = 0;
+        let tactical = 0;
+        let excluded = 0;
+        let unlabeled = 0;
+        for (const item of state.queue) {
+          const rec = state.records[item.slotKey];
+          if (!isLabeled(rec)) {
+            unlabeled++;
+          } else if (rec.category_key === "1") {
+            misses++;
+          } else if (rec.category_key === "0") {
+            excluded++;
+          } else {
+            tactical++;
+          }
+        }
+        return { misses, tactical, excluded, unlabeled };
+      }
+
       function updateSummary() {
         const total = state.queue.length;
-        const labeled = countLabeled();
+        const b = computeBreakdown();
+        const labeled = total - b.unlabeled;
         el.progressBadge.innerHTML = `<strong>${labeled}</strong> / ${total} labeled`;
         const pct = total > 0 ? Math.round((labeled / total) * 100) : 0;
         el.progressFill.style.width = `${pct}%`;
+        const unlabHtml = b.unlabeled > 0
+          ? `<span class="sum-warn">Unlabeled: ${b.unlabeled}</span>`
+          : `Unlabeled: 0`;
+        el.exportSummaryBar.innerHTML =
+          `<span>Misses: ${b.misses} &middot; Safe/Snook/2W/Esc: ${b.tactical} &middot; Excluded(0): ${b.excluded} &middot; ${unlabHtml}</span>`;
       }
 
       function updateSpeedUI() {
@@ -1635,8 +1699,9 @@
         }
 
         el.difficultyBox.classList.toggle("visible", showDiff);
+        el.difficultyBox.classList.toggle("awaiting", state.pendingDifficulty);
         if (state.pendingDifficulty) {
-          el.difficultyPrompt.textContent = "Select difficulty for Unforced Pot Miss (q / w / e):";
+          el.difficultyPrompt.textContent = "Unforced Miss selected — press Q (Routine), W (Medium), E (Tough), or press 1 again for Medium";
         } else if (rec.category_key === "1" && rec.difficulty_code) {
           el.difficultyPrompt.textContent = "Unforced Pot Miss difficulty (change with q / w / e):";
         }
@@ -1710,6 +1775,7 @@
           btn.appendChild(tagSpan);
 
           btn.addEventListener("click", () => {
+            if (i !== state.currentIndex && !guardPendingNavigation()) return;
             loadClipAt(i, true);
           });
 
@@ -1852,6 +1918,10 @@
         if (!cat) return;
 
         if (cat.requiresDifficulty) {
+          if (state.pendingDifficulty) {
+            handleDifficultySelect("medium");
+            return;
+          }
           state.pendingDifficulty = true;
           updateRubricUI();
           return;
@@ -2186,11 +2256,26 @@
         }
       });
 
-      el.btnPrev.addEventListener("click", () => loadClipAt(state.currentIndex - 1, true));
-      el.btnNext.addEventListener("click", () => loadClipAt(state.currentIndex + 1, true));
+      function guardPendingNavigation() {
+        if (!state.pendingDifficulty) return true;
+        showToast("Pending Unforced Miss not saved — press Q/W/E, 1 (Medium), or Esc to cancel.", "warn");
+        return false;
+      }
+
+      el.btnPrev.addEventListener("click", () => {
+        if (!guardPendingNavigation()) return;
+        loadClipAt(state.currentIndex - 1, true);
+      });
+      el.btnNext.addEventListener("click", () => {
+        if (!guardPendingNavigation()) return;
+        loadClipAt(state.currentIndex + 1, true);
+      });
       el.btnPlayPause.addEventListener("click", togglePlayPause);
       el.btnReplay.addEventListener("click", replayClip);
-      el.btnNextUnlabeled.addEventListener("click", jumpNextUnlabeled);
+      el.btnNextUnlabeled.addEventListener("click", () => {
+        if (!guardPendingNavigation()) return;
+        jumpNextUnlabeled();
+      });
 
       for (const btn of el.speedButtons) {
         btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
@@ -2292,18 +2377,21 @@
 
         if (key === "ArrowLeft" || lower === "p") {
           e.preventDefault();
+          if (!guardPendingNavigation()) return;
           loadClipAt(state.currentIndex - 1, true);
           return;
         }
 
         if (key === "ArrowRight" || lower === "n") {
           e.preventDefault();
+          if (!guardPendingNavigation()) return;
           loadClipAt(state.currentIndex + 1, true);
           return;
         }
 
         if (lower === "u") {
           e.preventDefault();
+          if (!guardPendingNavigation()) return;
           jumpNextUnlabeled();
           return;
         }

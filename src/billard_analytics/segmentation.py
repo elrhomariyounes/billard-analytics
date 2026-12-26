@@ -639,6 +639,163 @@ def extract_scorebug_telemetry(
     )
 
 
+def summarize_scorebug_clock(scorebug_df: pd.DataFrame | None) -> dict[str, Any]:
+    """Summarize observed shot-clock readings to help confirm clock regime.
+
+    Returns ``n_clock_reads``, ``min_clock_sec``, ``max_clock_sec``,
+    ``p95_clock_sec``, ``likely_clock_start_sec``, and ``clock_detected``.
+    """
+    empty: dict[str, Any] = {
+        "n_clock_reads": 0,
+        "min_clock_sec": None,
+        "max_clock_sec": None,
+        "p95_clock_sec": None,
+        "likely_clock_start_sec": None,
+        "clock_detected": False,
+    }
+    if (
+        scorebug_df is None
+        or scorebug_df.empty
+        or "shot_clock_val" not in scorebug_df.columns
+    ):
+        return empty
+
+    vals = pd.to_numeric(scorebug_df["shot_clock_val"], errors="coerce").dropna()
+    vals = vals[(vals >= 0) & (vals <= 90)]
+    n_reads = int(len(vals))
+    if n_reads == 0:
+        return empty
+
+    min_v = float(vals.min())
+    max_v = float(vals.max())
+    p95_v = float(np.percentile(vals.to_numpy(dtype=float), 95))
+    standard_clocks = (15, 20, 30, 35, 40, 45, 60)
+
+    likely_start: int | float = max_v
+    if n_reads >= 5:
+        nearest = min(standard_clocks, key=lambda c: abs(max_v - c))
+        if abs(max_v - nearest) <= 2.0:
+            likely_start = int(nearest)
+
+    return {
+        "n_clock_reads": n_reads,
+        "min_clock_sec": round(min_v, 2),
+        "max_clock_sec": round(max_v, 2),
+        "p95_clock_sec": round(p95_v, 2),
+        "likely_clock_start_sec": likely_start,
+        "clock_detected": n_reads >= 5,
+    }
+
+
+def render_scorebug_crops_diagnostic(
+    video_path: str | Path,
+    scorebug_rois_px: dict[str, dict[str, Any]] | None,
+    sample_t_sec: float = 90.0,
+) -> dict[str, Any]:
+    """Grab one frame and return raw + binarized OCR crops for visual QA.
+
+    Lazy-imports ``cv2`` and optional ``pytesseract`` so this module stays
+    importable in lightweight environments.
+    """
+    if not scorebug_rois_px:
+        return {
+            "video_path": str(video_path),
+            "sample_t_sec": float(sample_t_sec),
+            "actual_t_sec": None,
+            "pytesseract_available": False,
+            "crops": {},
+        }
+
+    video_file = Path(video_path)
+    if not video_file.exists():
+        raise FileNotFoundError(f"Video file not found: {video_file}")
+
+    try:
+        import cv2
+    except ImportError as exc:
+        raise ImportError(
+            "opencv-python-headless (cv2) is required for render_scorebug_crops_diagnostic."
+        ) from exc
+
+    try:
+        import pytesseract
+    except ImportError:
+        pytesseract = None
+
+    cap = cv2.VideoCapture(str(video_file))
+    if not cap.isOpened():
+        raise RuntimeError(f"Failed to open video file: {video_file}")
+
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(sample_t_sec) * 1000.0)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            raise RuntimeError(f"Could not read frame at {sample_t_sec}s from {video_file}")
+        actual_t_sec = round(float(cap.get(cv2.CAP_PROP_POS_MSEC)) / 1000.0, 3)
+    finally:
+        cap.release()
+
+    crops: dict[str, dict[str, Any]] = {}
+    for roi_name, roi in scorebug_rois_px.items():
+        for key in ("x", "y", "w", "h"):
+            if key not in roi:
+                raise ValueError(f"Scorebug ROI '{roi_name}' is missing required key '{key}'")
+        crop_bgr = _crop_roi(frame, roi)
+        if crop_bgr is None or crop_bgr.size == 0:
+            crops[roi_name] = {
+                "roi": dict(roi),
+                "crop_bgr": None,
+                "ocr_bin": None,
+                "mean_brightness": None,
+                "ocr_text": "",
+                "parsed_val": None,
+            }
+            continue
+
+        gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
+        brightness = round(float(np.mean(gray)), 2)
+        upscaled = cv2.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
+        _, ocr_bin = cv2.threshold(upscaled, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if float(np.mean(ocr_bin)) < 127.0:
+            ocr_bin = 255 - ocr_bin
+
+        ocr_text = ""
+        parsed_val: int | None = None
+        if pytesseract is not None and ("score" in roi_name.lower() or "clock" in roi_name.lower()):
+            try:
+                ocr_text = str(
+                    pytesseract.image_to_string(
+                        ocr_bin,
+                        config="--psm 7 -c tessedit_char_whitelist=0123456789",
+                    )
+                ).strip()
+            except Exception:
+                ocr_text = ""
+            digits = "".join(ch for ch in ocr_text if ch.isdigit())
+            if digits:
+                val = int(digits)
+                max_val = 90 if "clock" in roi_name.lower() else 30
+                if 0 <= val <= max_val:
+                    parsed_val = val
+
+        crops[roi_name] = {
+            "roi": dict(roi),
+            "crop_bgr": crop_bgr,
+            "ocr_bin": ocr_bin,
+            "mean_brightness": brightness,
+            "ocr_text": ocr_text,
+            "parsed_val": parsed_val,
+        }
+
+    return {
+        "video_path": str(video_file),
+        "sample_t_sec": float(sample_t_sec),
+        "actual_t_sec": actual_t_sec,
+        "pytesseract_available": pytesseract is not None,
+        "crops": crops,
+    }
+
+
 def _append_note(existing: Any, tag: str) -> str:
     base = str(existing).strip() if _is_non_empty(existing) else ""
     if not base:
@@ -708,7 +865,12 @@ def auto_populate_skeletons(
     if shots_df is not None and not shots_df.empty and "shot_id" in shots_df.columns:
         shot_map = {str(r["shot_id"]).strip(): r for _, r in shots_df.iterrows()}
 
-    # 1. Populate visits: player from active_player_idx majority, turn-end flags & timestamps.
+    # 1. Populate visits: player from active_player_idx majority, smarter merge/turn-end rules.
+    has_est_potted = (
+        shots_df is not None
+        and not shots_df.empty
+        and "estimated_balls_potted" in shots_df.columns
+    )
     if not visits_out.empty:
         visits_out = visits_out.sort_values(
             ["rack_number", "visit_number"], kind="mergesort"
@@ -729,54 +891,230 @@ def auto_populate_skeletons(
                         )
                         visits_out.at[idx, "verified"] = False
 
+        merged_rows: list[dict[str, Any]] = []
         for rack_num, grp in visits_out.groupby("rack_number", sort=True):
-            grp_indices = grp.sort_values("visit_number", kind="mergesort").index.tolist()
-            last_pos = len(grp_indices) - 1
-            for pos, v_idx in enumerate(grp_indices):
-                vrow = visits_out.loc[v_idx]
+            grp_rows = [
+                r.to_dict()
+                for _, r in grp.sort_values("visit_number", kind="mergesort").iterrows()
+            ]
+            if not grp_rows:
+                continue
+
+            # When active_player_idx is available, merge consecutive same-player visits in a rack
+            # so only genuine player flips become turn-ending candidates.
+            if has_active_idx:
+                collapsed: list[dict[str, Any]] = []
+                for row_dict in grp_rows:
+                    if not collapsed:
+                        collapsed.append(row_dict)
+                        continue
+                    prev = collapsed[-1]
+                    prev_p = str(prev["player"]).strip() if _is_non_empty(prev["player"]) else ""
+                    cur_p = str(row_dict["player"]).strip() if _is_non_empty(row_dict["player"]) else ""
+                    if prev_p and cur_p and prev_p == cur_p:
+                        prev["end_shot_id"] = row_dict["end_shot_id"]
+                        prev["end_t_sec"] = row_dict["end_t_sec"]
+                        prev_sc = int(prev["shot_count"]) if _is_non_empty(prev["shot_count"]) else 0
+                        cur_sc = int(row_dict["shot_count"]) if _is_non_empty(row_dict["shot_count"]) else 0
+                        prev["shot_count"] = prev_sc + cur_sc
+                        prev["turn_end_shot_id"] = row_dict["turn_end_shot_id"] or row_dict["end_shot_id"]
+                        prev["turn_end_t_strike"] = row_dict["turn_end_t_strike"]
+                        prev["turn_end_t_settle"] = row_dict["turn_end_t_settle"]
+                        prev["verified"] = False
+                        prev["notes"] = _append_note(prev["notes"], "auto_scorebug_inferred")
+                    else:
+                        collapsed.append(row_dict)
+                grp_rows = collapsed
+
+            # When no turn arrows exist (e.g. Moroccan WEQ streams) and shots_df provides
+            # estimated_balls_potted, segment each rack's shots into visits directly:
+            # keep >= 1.0 potting shots merged inside the active visit, and split/end a visit
+            # on any non-final shot with estimated_balls_potted == 0.0 or NaN/uncertain.
+            elif has_est_potted and shots_df is not None and not shots_df.empty:
+                base_row = grp_rows[0]
+                rack_match_id = str(base_row.get("match_id", "")).strip()
+                rack_shots_df = shots_df.copy()
+                if rack_match_id and "match_id" in rack_shots_df.columns:
+                    filtered_rs = rack_shots_df[
+                        rack_shots_df["match_id"].astype(str).str.strip() == rack_match_id
+                    ]
+                    if not filtered_rs.empty:
+                        rack_shots_df = filtered_rs
+                rack_shots_df = rack_shots_df.sort_values(
+                    ["t_strike", "shot_id"], kind="mergesort"
+                ).reset_index(drop=True)
+
+                start_times = [
+                    float(r["start_t_sec"])
+                    for r in grp_rows
+                    if _is_non_empty(r.get("start_t_sec"))
+                ]
+                end_times = [
+                    float(r["end_t_sec"])
+                    for r in grp_rows
+                    if _is_non_empty(r.get("end_t_sec"))
+                ]
+                if start_times and end_times:
+                    r_t0 = min(start_times) - 1e-3
+                    r_t1 = max(end_times) + 1e-3
+                    rack_shots_df = rack_shots_df[
+                        (rack_shots_df["t_strike"].astype(float) >= r_t0)
+                        & (rack_shots_df["t_strike"].astype(float) <= r_t1)
+                    ].reset_index(drop=True)
+
+                if not rack_shots_df.empty:
+                    segments: list[list[pd.Series]] = []
+                    cur_seg: list[pd.Series] = []
+                    n_rs = len(rack_shots_df)
+                    for s_pos in range(n_rs):
+                        srow = rack_shots_df.iloc[s_pos]
+                        cur_seg.append(srow)
+                        is_last_in_rack = s_pos == n_rs - 1
+                        if is_last_in_rack:
+                            segments.append(cur_seg)
+                            cur_seg = []
+                            continue
+
+                        est_raw = srow.get("estimated_balls_potted")
+                        est_num: float | None = None
+                        if _is_non_empty(est_raw):
+                            try:
+                                est_num = float(est_raw)
+                            except (TypeError, ValueError):
+                                est_num = None
+                        is_clear_pot = est_num is not None and est_num >= 1.0
+                        if not is_clear_pot:
+                            segments.append(cur_seg)
+                            cur_seg = []
+
+                    rebuilt: list[dict[str, Any]] = []
+                    for seg_idx, seg_shots in enumerate(segments, start=1):
+                        first_s = seg_shots[0]
+                        last_s = seg_shots[-1]
+                        s_strike = float(last_s["t_strike"])
+                        s_settle = max(float(last_s["t_settle"]), s_strike)
+                        first_yt_t = (
+                            float(first_s["youtube_t_sec"])
+                            if "youtube_t_sec" in first_s and _is_non_empty(first_s["youtube_t_sec"])
+                            else base_row.get("youtube_t_sec")
+                        )
+                        first_yt_url = (
+                            str(first_s["youtube_url"])
+                            if "youtube_url" in first_s and _is_non_empty(first_s["youtube_url"])
+                            else base_row.get("youtube_url", "")
+                        )
+                        new_dict = dict(base_row)
+                        new_dict["visit_number"] = seg_idx
+                        new_dict["start_shot_id"] = str(first_s["shot_id"]).strip()
+                        new_dict["end_shot_id"] = str(last_s["shot_id"]).strip()
+                        new_dict["start_t_sec"] = round(float(first_s["t_strike"]), 3)
+                        new_dict["end_t_sec"] = round(s_settle, 3)
+                        new_dict["shot_count"] = len(seg_shots)
+                        new_dict["is_break_visit"] = seg_idx == 1
+                        new_dict["ended_with_pot"] = None
+                        new_dict["ended_with_non_pot_turn_end"] = None
+                        new_dict["turn_end_shot_id"] = str(last_s["shot_id"]).strip()
+                        new_dict["turn_end_t_strike"] = round(s_strike, 3)
+                        new_dict["turn_end_t_settle"] = round(s_settle, 3)
+                        new_dict["youtube_t_sec"] = (
+                            round(float(first_yt_t), 3) if _is_non_empty(first_yt_t) else None
+                        )
+                        new_dict["youtube_url"] = first_yt_url
+                        new_dict["verified"] = False
+                        new_dict["notes"] = _append_note(
+                            new_dict.get("notes"), "auto_scorebug_inferred"
+                        )
+                        rebuilt.append(new_dict)
+                    grp_rows = rebuilt
+
+            last_pos = len(grp_rows) - 1
+            for new_visit_num, row_dict in enumerate(grp_rows, start=1):
+                row_dict["visit_number"] = new_visit_num
                 end_sid = (
-                    str(vrow["turn_end_shot_id"]).strip()
-                    if _is_non_empty(vrow["turn_end_shot_id"])
+                    str(row_dict["turn_end_shot_id"]).strip()
+                    if _is_non_empty(row_dict["turn_end_shot_id"])
                     else (
-                        str(vrow["end_shot_id"]).strip()
-                        if _is_non_empty(vrow["end_shot_id"])
+                        str(row_dict["end_shot_id"]).strip()
+                        if _is_non_empty(row_dict["end_shot_id"])
                         else ""
                     )
                 )
-                is_non_final = pos < last_pos
+                is_non_final = (new_visit_num - 1) < last_pos
                 next_player_diff = False
                 if is_non_final:
-                    cur_p = str(vrow["player"]).strip() if _is_non_empty(vrow["player"]) else ""
-                    nxt_p_raw = visits_out.at[grp_indices[pos + 1], "player"]
-                    nxt_p = str(nxt_p_raw).strip() if _is_non_empty(nxt_p_raw) else ""
+                    cur_p = str(row_dict["player"]).strip() if _is_non_empty(row_dict["player"]) else ""
+                    nxt_raw = grp_rows[new_visit_num]["player"]
+                    nxt_p = str(nxt_raw).strip() if _is_non_empty(nxt_raw) else ""
                     if cur_p and nxt_p and cur_p != nxt_p:
                         next_player_diff = True
 
-                if is_non_final or next_player_diff:
-                    visits_out.at[v_idx, "ended_with_non_pot_turn_end"] = True
-                    if end_sid:
-                        visits_out.at[v_idx, "turn_end_shot_id"] = end_sid
-                        if end_sid in shot_map:
-                            srow = shot_map[end_sid]
-                            s_strike = float(srow["t_strike"])
-                            s_settle = max(float(srow["t_settle"]), s_strike)
-                            if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_strike"]):
-                                visits_out.at[v_idx, "turn_end_t_strike"] = s_strike
-                            if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_settle"]):
-                                visits_out.at[v_idx, "turn_end_t_settle"] = s_settle
-                            else:
-                                cur_strike = (
-                                    float(visits_out.at[v_idx, "turn_end_t_strike"])
-                                    if _is_non_empty(visits_out.at[v_idx, "turn_end_t_strike"])
-                                    else s_strike
-                                )
-                                cur_settle = float(visits_out.at[v_idx, "turn_end_t_settle"])
-                                if cur_settle < cur_strike:
-                                    visits_out.at[v_idx, "turn_end_t_settle"] = cur_strike
-                    visits_out.at[v_idx, "verified"] = False
-                    visits_out.at[v_idx, "notes"] = _append_note(
-                        visits_out.at[v_idx, "notes"], "auto_scorebug_inferred"
+                # Populate/clamp turn-end timestamps from shot_map when available.
+                if end_sid:
+                    row_dict["turn_end_shot_id"] = end_sid
+                    if end_sid in shot_map:
+                        srow = shot_map[end_sid]
+                        s_strike = float(srow["t_strike"])
+                        s_settle = max(float(srow["t_settle"]), s_strike)
+                        if not _is_non_empty(row_dict["turn_end_t_strike"]):
+                            row_dict["turn_end_t_strike"] = s_strike
+                        if not _is_non_empty(row_dict["turn_end_t_settle"]):
+                            row_dict["turn_end_t_settle"] = s_settle
+                        else:
+                            cur_strike = (
+                                float(row_dict["turn_end_t_strike"])
+                                if _is_non_empty(row_dict["turn_end_t_strike"])
+                                else s_strike
+                            )
+                            if float(row_dict["turn_end_t_settle"]) < cur_strike:
+                                row_dict["turn_end_t_settle"] = cur_strike
+
+                mark_turn_end = False
+                if has_active_idx:
+                    # Trust actual turn-arrow flips when available.
+                    if next_player_diff or (
+                        is_non_final
+                        and not (
+                            _is_non_empty(row_dict["player"])
+                            and _is_non_empty(grp_rows[new_visit_num]["player"])
+                        )
+                    ):
+                        mark_turn_end = True
+                elif has_est_potted and end_sid in shot_map:
+                    est_val = shot_map[end_sid].get("estimated_balls_potted")
+                    est_num = None
+                    if _is_non_empty(est_val):
+                        try:
+                            est_num = float(est_val)
+                        except (TypeError, ValueError):
+                            est_num = None
+                    if est_num is not None and est_num >= 1.0:
+                        row_dict["ended_with_pot"] = True
+                        row_dict["ended_with_non_pot_turn_end"] = False
+                        row_dict["verified"] = False
+                        row_dict["notes"] = _append_note(
+                            row_dict["notes"], "auto_scorebug_inferred"
+                        )
+                    elif is_non_final:
+                        # Skip single-shot dry breaks so breaks aren't sent to the tactical rubric.
+                        is_single_dry_break = (
+                            new_visit_num == 1
+                            and int(row_dict.get("shot_count") or 0) == 1
+                        )
+                        if not is_single_dry_break:
+                            mark_turn_end = True
+                elif is_non_final or next_player_diff:
+                    mark_turn_end = True
+
+                if mark_turn_end:
+                    row_dict["ended_with_non_pot_turn_end"] = True
+                    row_dict["verified"] = False
+                    row_dict["notes"] = _append_note(
+                        row_dict["notes"], "auto_scorebug_inferred"
                     )
+
+                merged_rows.append(row_dict)
+
+        visits_out = pd.DataFrame(merged_rows, columns=VISIT_SKELETON_COLUMNS)
 
     # 2. Populate racks: breaker, winner, break_outcome, rack_and_dish, reverse_dish.
     if not racks_out.empty:
@@ -1305,33 +1643,40 @@ def extract_turn_ending_non_pot_candidates(
     if visits_df.empty:
         return pd.DataFrame(columns=CANDIDATE_CLIP_COLUMNS)
 
-    verified_mask = visits_df["verified"].map(_as_bool_or_none).eq(True)
-    non_pot_mask = visits_df["ended_with_non_pot_turn_end"].map(_as_bool_or_none).eq(True)
+    selected_frames: list[pd.DataFrame] = []
+    for _match_id, m_visits in visits_df.groupby("match_id", sort=False):
+        verified_mask = m_visits["verified"].map(_as_bool_or_none).eq(True)
+        non_pot_mask = m_visits["ended_with_non_pot_turn_end"].map(_as_bool_or_none).eq(True)
 
-    selected = pd.DataFrame(columns=visits_df.columns)
-    if require_verified:
-        selected = visits_df[verified_mask & non_pot_mask].copy()
+        m_selected = pd.DataFrame(columns=m_visits.columns)
+        if require_verified:
+            m_selected = m_visits[verified_mask & non_pot_mask].copy()
 
-    if selected.empty and (not require_verified or allow_auto_fallback):
-        selected = visits_df[non_pot_mask].copy()
+        if m_selected.empty and (not require_verified or allow_auto_fallback):
+            m_selected = m_visits[non_pot_mask].copy()
 
-    if selected.empty and (not require_verified or allow_auto_fallback):
-        has_shot_id = visits_df["turn_end_shot_id"].map(_is_non_empty) | visits_df[
-            "end_shot_id"
-        ].map(_is_non_empty)
-        with_shot = visits_df[has_shot_id].copy()
-        if not with_shot.empty:
-            if "is_break_visit" in with_shot.columns and "shot_count" in with_shot.columns:
-                single_break_mask = with_shot["is_break_visit"].map(_as_bool_or_none).eq(
-                    True
-                ) & pd.to_numeric(with_shot["shot_count"], errors="coerce").eq(1)
-                non_single_break = with_shot[~single_break_mask]
-                selected = non_single_break if not non_single_break.empty else with_shot
-            else:
-                selected = with_shot
+        if m_selected.empty and (not require_verified or allow_auto_fallback):
+            has_shot_id = m_visits["turn_end_shot_id"].map(_is_non_empty) | m_visits[
+                "end_shot_id"
+            ].map(_is_non_empty)
+            with_shot = m_visits[has_shot_id].copy()
+            if not with_shot.empty:
+                if "is_break_visit" in with_shot.columns and "shot_count" in with_shot.columns:
+                    single_break_mask = with_shot["is_break_visit"].map(_as_bool_or_none).eq(
+                        True
+                    ) & pd.to_numeric(with_shot["shot_count"], errors="coerce").eq(1)
+                    non_single_break = with_shot[~single_break_mask]
+                    m_selected = non_single_break if not non_single_break.empty else with_shot
+                else:
+                    m_selected = with_shot
 
-    if selected.empty:
+        if not m_selected.empty:
+            selected_frames.append(m_selected)
+
+    if not selected_frames:
         return pd.DataFrame(columns=CANDIDATE_CLIP_COLUMNS)
+
+    selected = pd.concat(selected_frames, ignore_index=True)
 
     shot_map = {str(r["shot_id"]): r for _, r in shots_df.iterrows()}
     rows: list[dict[str, Any]] = []
@@ -1404,13 +1749,19 @@ def enrich_shots_with_skeleton(
     shots_df: pd.DataFrame,
     racks_df: pd.DataFrame,
     visits_df: pd.DataFrame,
+    allow_unverified: bool = False,
 ) -> pd.DataFrame:
-    """Enrich per-shot kinematics telemetry with verified rack & visit metadata.
+    """Enrich per-shot kinematics telemetry with rack & visit metadata.
 
-    Matches shots per ``match_id`` to verified rows in ``visits_df`` using the
+    Matches shots per ``match_id`` to rows in ``visits_df`` using the
     chronological ``start_shot_id``..``end_shot_id`` span when both IDs exist in
     the match shot table, falling back to ``t_strike`` within
     ``[start_t_sec - 1e-3, end_t_sec + 1e-3]``.
+
+    When ``allow_unverified=False`` (default), only rows with
+    ``verified == True`` are used. When ``allow_unverified=True``, verified rows
+    are preferred per match if present, otherwise all auto-populated visits for
+    that match are used.
 
     Attaches ``cohort``, ``shot_clock_regime``, ``rack_number``, ``rack_id``
     (``"{match_id}__rack_{rack_number}"``), ``visit_number``, ``player``,
@@ -1456,104 +1807,114 @@ def enrich_shots_with_skeleton(
 
     _require_columns(visits_df, ["match_id", "rack_number", "visit_number"], "visits_df")
 
-    verified_visits = visits_df.copy()
-    if "verified" in verified_visits.columns:
-        verified_mask = verified_visits["verified"].map(_as_bool_or_none).eq(True)
-        verified_visits = verified_visits[verified_mask]
+    all_visits = visits_df.copy()
+    has_verified_col = "verified" in all_visits.columns
+    if has_verified_col:
+        all_visits["_is_verified"] = all_visits["verified"].map(_as_bool_or_none).eq(True)
+    else:
+        all_visits["_is_verified"] = False
 
-    if not verified_visits.empty:
-        for match_id, match_shots in enriched.groupby("match_id", sort=False):
-            match_id_str = str(match_id)
-            match_visits = verified_visits[verified_visits["match_id"].astype(str) == match_id_str]
-            if match_visits.empty:
+    for match_id, match_shots in enriched.groupby("match_id", sort=False):
+        match_id_str = str(match_id)
+        match_visits = all_visits[all_visits["match_id"].astype(str) == match_id_str]
+        if match_visits.empty:
+            continue
+
+        if has_verified_col:
+            verified_only = match_visits[match_visits["_is_verified"]]
+            if not verified_only.empty:
+                match_visits = verified_only
+            elif not allow_unverified:
                 continue
+        elif not allow_unverified:
+            continue
 
-            ordered = match_shots.sort_values(["t_strike", "shot_id"], kind="mergesort")
-            ordered_indices = ordered.index.tolist()
-            ordered_shot_ids = [str(s).strip() for s in ordered["shot_id"].tolist()]
-            ordered_t_strikes = ordered["t_strike"].astype(float).tolist()
-            shot_id_to_pos = {sid: pos for pos, sid in enumerate(ordered_shot_ids)}
+        ordered = match_shots.sort_values(["t_strike", "shot_id"], kind="mergesort")
+        ordered_indices = ordered.index.tolist()
+        ordered_shot_ids = [str(s).strip() for s in ordered["shot_id"].tolist()]
+        ordered_t_strikes = ordered["t_strike"].astype(float).tolist()
+        shot_id_to_pos = {sid: pos for pos, sid in enumerate(ordered_shot_ids)}
 
-            match_visits = match_visits.sort_values(
-                ["rack_number", "visit_number"], kind="mergesort"
+        match_visits = match_visits.sort_values(
+            ["rack_number", "visit_number"], kind="mergesort"
+        )
+
+        for _, vrow in match_visits.iterrows():
+            start_sid = (
+                str(vrow["start_shot_id"]).strip()
+                if "start_shot_id" in vrow and _is_non_empty(vrow["start_shot_id"])
+                else ""
+            )
+            end_sid = (
+                str(vrow["end_shot_id"]).strip()
+                if "end_shot_id" in vrow and _is_non_empty(vrow["end_shot_id"])
+                else ""
             )
 
-            for _, vrow in match_visits.iterrows():
-                start_sid = (
-                    str(vrow["start_shot_id"]).strip()
-                    if "start_shot_id" in vrow and _is_non_empty(vrow["start_shot_id"])
-                    else ""
-                )
-                end_sid = (
-                    str(vrow["end_shot_id"]).strip()
-                    if "end_shot_id" in vrow and _is_non_empty(vrow["end_shot_id"])
-                    else ""
-                )
+            matched_positions: list[int] = []
+            if start_sid in shot_id_to_pos and end_sid in shot_id_to_pos:
+                p0 = shot_id_to_pos[start_sid]
+                p1 = shot_id_to_pos[end_sid]
+                lo, hi = (p0, p1) if p0 <= p1 else (p1, p0)
+                matched_positions = list(range(lo, hi + 1))
+            elif (
+                "start_t_sec" in vrow
+                and "end_t_sec" in vrow
+                and _is_non_empty(vrow["start_t_sec"])
+                and _is_non_empty(vrow["end_t_sec"])
+            ):
+                t_start = float(vrow["start_t_sec"]) - 1e-3
+                t_end = float(vrow["end_t_sec"]) + 1e-3
+                matched_positions = [
+                    pos
+                    for pos, t_val in enumerate(ordered_t_strikes)
+                    if t_start <= t_val <= t_end
+                ]
 
-                matched_positions: list[int] = []
-                if start_sid in shot_id_to_pos and end_sid in shot_id_to_pos:
-                    p0 = shot_id_to_pos[start_sid]
-                    p1 = shot_id_to_pos[end_sid]
-                    lo, hi = (p0, p1) if p0 <= p1 else (p1, p0)
-                    matched_positions = list(range(lo, hi + 1))
-                elif (
-                    "start_t_sec" in vrow
-                    and "end_t_sec" in vrow
-                    and _is_non_empty(vrow["start_t_sec"])
-                    and _is_non_empty(vrow["end_t_sec"])
+            if not matched_positions:
+                continue
+
+            rack_num = int(vrow["rack_number"])
+            visit_num = int(vrow["visit_number"])
+            rack_id = f"{match_id_str}__rack_{rack_num}"
+            cohort_val = (
+                str(vrow["cohort"])
+                if "cohort" in vrow and _is_non_empty(vrow["cohort"])
+                else ""
+            )
+            regime_val = (
+                str(vrow["shot_clock_regime"])
+                if "shot_clock_regime" in vrow and _is_non_empty(vrow["shot_clock_regime"])
+                else ""
+            )
+            player_val = (
+                str(vrow["player"])
+                if "player" in vrow and _is_non_empty(vrow["player"])
+                else ""
+            )
+            is_break_visit = (
+                _as_bool_or_none(vrow["is_break_visit"]) is True
+                if "is_break_visit" in vrow
+                else False
+            )
+
+            for shot_idx_in_visit, pos in enumerate(matched_positions, start=1):
+                orig_idx = ordered_indices[pos]
+                sid = ordered_shot_ids[pos]
+                if cohort_val:
+                    enriched.at[orig_idx, "cohort"] = cohort_val
+                if regime_val:
+                    enriched.at[orig_idx, "shot_clock_regime"] = regime_val
+                enriched.at[orig_idx, "rack_number"] = rack_num
+                enriched.at[orig_idx, "rack_id"] = rack_id
+                enriched.at[orig_idx, "visit_number"] = visit_num
+                if player_val:
+                    enriched.at[orig_idx, "player"] = player_val
+                enriched.at[orig_idx, "shot_index_in_visit"] = shot_idx_in_visit
+                if ((match_id_str, sid) in break_shot_ids) or (
+                    is_break_visit and shot_idx_in_visit == 1
                 ):
-                    t_start = float(vrow["start_t_sec"]) - 1e-3
-                    t_end = float(vrow["end_t_sec"]) + 1e-3
-                    matched_positions = [
-                        pos
-                        for pos, t_val in enumerate(ordered_t_strikes)
-                        if t_start <= t_val <= t_end
-                    ]
-
-                if not matched_positions:
-                    continue
-
-                rack_num = int(vrow["rack_number"])
-                visit_num = int(vrow["visit_number"])
-                rack_id = f"{match_id_str}__rack_{rack_num}"
-                cohort_val = (
-                    str(vrow["cohort"])
-                    if "cohort" in vrow and _is_non_empty(vrow["cohort"])
-                    else ""
-                )
-                regime_val = (
-                    str(vrow["shot_clock_regime"])
-                    if "shot_clock_regime" in vrow and _is_non_empty(vrow["shot_clock_regime"])
-                    else ""
-                )
-                player_val = (
-                    str(vrow["player"])
-                    if "player" in vrow and _is_non_empty(vrow["player"])
-                    else ""
-                )
-                is_break_visit = (
-                    _as_bool_or_none(vrow["is_break_visit"]) is True
-                    if "is_break_visit" in vrow
-                    else False
-                )
-
-                for shot_idx_in_visit, pos in enumerate(matched_positions, start=1):
-                    orig_idx = ordered_indices[pos]
-                    sid = ordered_shot_ids[pos]
-                    if cohort_val:
-                        enriched.at[orig_idx, "cohort"] = cohort_val
-                    if regime_val:
-                        enriched.at[orig_idx, "shot_clock_regime"] = regime_val
-                    enriched.at[orig_idx, "rack_number"] = rack_num
-                    enriched.at[orig_idx, "rack_id"] = rack_id
-                    enriched.at[orig_idx, "visit_number"] = visit_num
-                    if player_val:
-                        enriched.at[orig_idx, "player"] = player_val
-                    enriched.at[orig_idx, "shot_index_in_visit"] = shot_idx_in_visit
-                    if ((match_id_str, sid) in break_shot_ids) or (
-                        is_break_visit and shot_idx_in_visit == 1
-                    ):
-                        enriched.at[orig_idx, "is_break_shot"] = True
+                    enriched.at[orig_idx, "is_break_shot"] = True
 
     if break_shot_ids:
         for orig_idx, srow in enriched.iterrows():
