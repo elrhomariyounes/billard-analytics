@@ -1251,6 +1251,7 @@ def detect_shots_from_motion_trace(
             snr_threshold_db=cfg.audio_snr_threshold_db,
         )
         t_strike = float(snap["t_strike"])
+        t_settle = max(float(t_settle), float(t_strike))
 
         # Enforce censoring if any NON_MAIN_CAM / OCCLUDED frame occurred in [t_rest, t_strike]
         # or if t_rest was never observed cleanly before strike.

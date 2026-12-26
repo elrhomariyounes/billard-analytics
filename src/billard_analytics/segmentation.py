@@ -758,10 +758,21 @@ def auto_populate_skeletons(
                         visits_out.at[v_idx, "turn_end_shot_id"] = end_sid
                         if end_sid in shot_map:
                             srow = shot_map[end_sid]
+                            s_strike = float(srow["t_strike"])
+                            s_settle = max(float(srow["t_settle"]), s_strike)
                             if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_strike"]):
-                                visits_out.at[v_idx, "turn_end_t_strike"] = float(srow["t_strike"])
+                                visits_out.at[v_idx, "turn_end_t_strike"] = s_strike
                             if not _is_non_empty(visits_out.at[v_idx, "turn_end_t_settle"]):
-                                visits_out.at[v_idx, "turn_end_t_settle"] = float(srow["t_settle"])
+                                visits_out.at[v_idx, "turn_end_t_settle"] = s_settle
+                            else:
+                                cur_strike = (
+                                    float(visits_out.at[v_idx, "turn_end_t_strike"])
+                                    if _is_non_empty(visits_out.at[v_idx, "turn_end_t_strike"])
+                                    else s_strike
+                                )
+                                cur_settle = float(visits_out.at[v_idx, "turn_end_t_settle"])
+                                if cur_settle < cur_strike:
+                                    visits_out.at[v_idx, "turn_end_t_settle"] = cur_strike
                     visits_out.at[v_idx, "verified"] = False
                     visits_out.at[v_idx, "notes"] = _append_note(
                         visits_out.at[v_idx, "notes"], "auto_scorebug_inferred"
@@ -1078,7 +1089,9 @@ def generate_visit_skeleton_template(
                     "ended_with_non_pot_turn_end": None,
                     "turn_end_shot_id": str(last_shot["shot_id"]),
                     "turn_end_t_strike": round(float(last_shot["t_strike"]), 3),
-                    "turn_end_t_settle": round(float(last_shot["t_settle"]), 3),
+                    "turn_end_t_settle": round(
+                        max(float(last_shot["t_settle"]), float(last_shot["t_strike"])), 3
+                    ),
                     "youtube_t_sec": round(yt_t_sec, 3),
                     "youtube_url": yt_url,
                     "verified": False,
