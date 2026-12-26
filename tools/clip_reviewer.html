@@ -1,0 +1,2280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blinded Clip Reviewer — 8-Ball Analytics</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --bg-elev: #171e26;
+      --bg-panel: #1c242e;
+      --bg-hover: #242e3b;
+      --border: #2c3847;
+      --border-strong: #3e4e63;
+      --text: #e6edf3;
+      --text-muted: #93a1b3;
+      --text-dim: #6e7d91;
+      --accent: #2ea043;
+      --accent-soft: rgba(46, 160, 67, 0.16);
+      --accent-border: rgba(46, 160, 67, 0.55);
+      --amber: #e3a008;
+      --amber-soft: rgba(227, 160, 8, 0.16);
+      --amber-border: rgba(227, 160, 8, 0.65);
+      --blue: #58a6ff;
+      --blue-soft: rgba(88, 166, 255, 0.14);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --cat-1: #f85149;
+      --cat-2: #58a6ff;
+      --cat-3: #a371f7;
+      --cat-4: #e3a008;
+      --cat-5: #8b949e;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+
+    body.drag-active::after {
+      content: "Drop review bundle folder or video/CSV files to load";
+      position: fixed;
+      inset: 12px;
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 20, 25, 0.9);
+      border: 2px dashed var(--blue);
+      border-radius: 14px;
+      color: var(--text);
+      font-size: 18px;
+      font-weight: 600;
+      pointer-events: none;
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 18px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .badge-muted {
+      background: var(--amber-soft);
+      color: #f6c453;
+      border: 1px solid var(--amber-border);
+    }
+
+    .badge-progress {
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      text-transform: none;
+      letter-spacing: 0;
+      font-size: 12px;
+    }
+
+    .badge-progress strong {
+      color: var(--text);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      white-space: nowrap;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: #51647d;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 1px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #36b24d;
+      border-color: #36b24d;
+    }
+
+    .btn-danger {
+      color: #ff8e88;
+      border-color: rgba(248, 81, 73, 0.35);
+      background: transparent;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+    }
+
+    .btn-sm {
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+
+    .btn-active {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+      color: #a5d0ff;
+    }
+
+    input[type="file"].hidden-input {
+      display: none;
+    }
+
+    /* Progress bar */
+    .progress-rail {
+      height: 3px;
+      width: 100%;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), #48d166);
+      transition: width 0.2s ease;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(330px, 430px);
+      gap: 16px;
+      padding: 16px 18px 24px;
+      max-width: 1680px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1020px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    /* Video Stage */
+    .stage-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+
+    .clip-identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .clip-id {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+
+    .clip-index {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-muted);
+      background: var(--bg);
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+
+    .clip-meta-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .video-wrap {
+      position: relative;
+      background: #000000;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    video#player {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      background: #000000;
+    }
+
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 28px;
+      text-align: center;
+      background: radial-gradient(circle at center, #16202a 0%, #0b0f14 75%);
+    }
+
+    .empty-state h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 650;
+      color: var(--text);
+    }
+
+    .empty-state p {
+      margin: 0;
+      max-width: 480px;
+      color: var(--text-muted);
+      font-size: 13.5px;
+    }
+
+    .empty-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 4px;
+    }
+
+    .video-error {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 20px;
+      text-align: center;
+      background: rgba(10, 12, 16, 0.92);
+      color: #ffaba6;
+    }
+
+    .video-error.visible {
+      display: flex;
+    }
+
+    /* Controls Bar */
+    .controls-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+
+    .scrubber-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    input[type="range"]#scrubber {
+      flex: 1;
+      accent-color: var(--blue);
+      cursor: pointer;
+      height: 5px;
+    }
+
+    .time-readout {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      min-width: 96px;
+      text-align: right;
+    }
+
+    .buttons-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* Shortcut Strip */
+    .shortcut-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-elev);
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .shortcut-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      background: var(--bg-panel);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    /* Right Rubric Panel */
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+
+    .panel-title {
+      font-weight: 650;
+      font-size: 13px;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      background: var(--bg);
+    }
+
+    .status-pill.tagged {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #6ee787;
+    }
+
+    .status-pill.pending {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: #f6c453;
+    }
+
+    .rubric-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .cat-btn {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      gap: 10px;
+      padding: 9px 11px;
+      text-align: left;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      white-space: normal;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    .cat-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .cat-btn.selected {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+
+    .cat-btn.pending {
+      border-color: var(--amber-border);
+      background: var(--amber-soft);
+    }
+
+    .cat-key {
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .cat-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .cat-label {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .cat-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    /* Difficulty prompt */
+    .difficulty-box {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: -2px;
+      padding: 10px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--amber-border);
+      background: rgba(227, 160, 8, 0.08);
+    }
+
+    .difficulty-box.visible {
+      display: flex;
+    }
+
+    .difficulty-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f6c453;
+    }
+
+    .difficulty-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .diff-btn {
+      padding: 7px 6px;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg-panel);
+      border-color: var(--border-strong);
+    }
+
+    .diff-btn.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #82f099;
+    }
+
+    /* Notes */
+    .notes-wrap {
+      padding: 0 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .notes-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    textarea#notesInput {
+      width: 100%;
+      min-height: 68px;
+      resize: vertical;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+
+    textarea#notesInput:focus {
+      outline: none;
+      border-color: var(--blue);
+    }
+
+    .rubric-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .autosave-text {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+    }
+
+    /* Queue panel */
+    .queue-filters {
+      display: flex;
+      gap: 4px;
+    }
+
+    .queue-list {
+      max-height: 250px;
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .queue-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .queue-row:hover {
+      background: var(--bg-hover);
+      border-color: transparent;
+      color: var(--text);
+    }
+
+    .queue-row.active {
+      background: var(--blue-soft);
+      border-color: rgba(88, 166, 255, 0.45);
+      color: var(--text);
+    }
+
+    .queue-row-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .queue-idx {
+      color: var(--text-dim);
+      min-width: 28px;
+      text-align: right;
+    }
+
+    .queue-tag {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .queue-tag.none {
+      color: var(--text-dim);
+    }
+
+    .queue-tag.k1 { background: rgba(248, 81, 73, 0.2); color: #ffa198; }
+    .queue-tag.k2 { background: rgba(88, 166, 255, 0.2); color: #a5d6ff; }
+    .queue-tag.k3 { background: rgba(163, 113, 247, 0.2); color: #d2a8ff; }
+    .queue-tag.k4 { background: rgba(227, 160, 8, 0.2); color: #f6c453; }
+    .queue-tag.k5 { background: rgba(139, 148, 158, 0.25); color: #c9d1d9; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 200;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast.error {
+      border-color: var(--danger);
+      color: #ffaba6;
+    }
+
+    .toast.warn {
+      border-color: var(--amber);
+      color: #f6c453;
+    }
+
+    /* Hidden utility */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">Blinded Clip Reviewer</span>
+      <span class="badge badge-muted" id="muteBadge">MUTED (Blinded Mode)</span>
+      <span class="badge badge-progress" id="progressBadge"><strong>0</strong> / 0 labeled</span>
+    </div>
+    <div class="toolbar">
+      <button id="btnLoadFolder" type="button" title="Select a local review bundle folder">Load Folder</button>
+      <button id="btnLoadFiles" type="button" title="Select .mp4 clips and optional review_queue.csv">Load Files</button>
+      <button id="btnImportCsv" type="button" title="Import an exported review_labels.csv to resume" disabled>Import CSV</button>
+      <button id="btnExportCsv" type="button" class="btn-primary" title="Export blinded review_labels.csv" disabled>Export CSV</button>
+      <button id="btnClearSession" type="button" class="btn-danger" title="Clear saved labels for the active bundle" disabled>Clear Session</button>
+      <input id="inputFolder" class="hidden-input" type="file" webkitdirectory multiple>
+      <input id="inputFiles" class="hidden-input" type="file" multiple accept=".mp4,.csv,video/mp4,text/csv">
+      <input id="inputImportCsv" class="hidden-input" type="file" accept=".csv,text/csv">
+    </div>
+  </header>
+
+  <div class="progress-rail" aria-hidden="true">
+    <div class="progress-fill" id="progressFill"></div>
+  </div>
+
+  <main class="workspace">
+    <!-- Left: Video & Playback -->
+    <section class="panel" aria-label="Clip playback">
+      <div class="stage-header">
+        <div class="clip-identity">
+          <span class="clip-id" id="activeClipId">No clip loaded</span>
+          <span class="clip-index" id="activeClipIndex">— / —</span>
+        </div>
+        <div class="clip-meta-right">
+          <span id="speedReadout">1.0x</span>
+          <span id="playCountReadout">Plays: 0</span>
+        </div>
+      </div>
+
+      <div class="video-wrap">
+        <video id="player" muted playsinline preload="auto"></video>
+        <div class="empty-state" id="emptyState">
+          <h2>Load a Blinded Review Bundle</h2>
+          <p>
+            Select a local bundle folder (containing <code>.mp4</code> clips and optional
+            <code>review_queue.csv</code>), choose multiple files, or drag &amp; drop them here.
+            Everything runs offline in your browser with audio strictly muted.
+          </p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary" id="emptyLoadFolder">Select Bundle Folder</button>
+            <button type="button" id="emptyLoadFiles">Select Files</button>
+          </div>
+        </div>
+        <div class="video-error" id="videoError">
+          <strong>Unable to load video clip</strong>
+          <span id="videoErrorText"></span>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="scrubber-row">
+          <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Seek timeline" disabled>
+          <span class="time-readout" id="timeReadout">0:00.0 / 0:00.0</span>
+        </div>
+        <div class="buttons-row">
+          <div class="ctrl-group">
+            <button id="btnPrev" type="button" class="btn-sm" disabled title="Previous clip (Left / p)">Prev</button>
+            <button id="btnPlayPause" type="button" class="btn-sm" disabled title="Play / Pause (Space)">Play</button>
+            <button id="btnReplay" type="button" class="btn-sm" disabled title="Replay from start (r)">Replay</button>
+            <button id="btnNext" type="button" class="btn-sm" disabled title="Next clip (Right / n)">Next</button>
+            <button id="btnNextUnlabeled" type="button" class="btn-sm" disabled title="Jump to next unlabeled clip (u)">Next Unlabeled</button>
+          </div>
+          <div class="ctrl-group" id="speedGroup" aria-label="Playback speed">
+            <button type="button" class="btn-sm speed-btn" data-speed="0.5" disabled>0.5x</button>
+            <button type="button" class="btn-sm speed-btn" data-speed="0.75" disabled>0.75x</button>
+            <button type="button" class="btn-sm speed-btn btn-active" data-speed="1" disabled>1.0x</button>
+            <button type="button" class="btn-sm speed-btn" data-speed="1.25" disabled>1.25x</button>
+          </div>
+          <label class="toggle-label" title="Automatically advance to the next clip after completing a tag">
+            <input type="checkbox" id="chkAutoAdvance" checked>
+            Auto-advance
+          </label>
+        </div>
+      </div>
+
+      <div class="shortcut-strip" aria-label="Keyboard shortcuts">
+        <span class="shortcut-item"><kbd>Space</kbd> Play/Pause</span>
+        <span class="shortcut-item"><kbd>r</kbd> Replay</span>
+        <span class="shortcut-item"><kbd>[</kbd><kbd>]</kbd> Speed</span>
+        <span class="shortcut-item"><kbd>&larr;</kbd><kbd>&rarr;</kbd> / <kbd>p</kbd><kbd>n</kbd> Prev/Next</span>
+        <span class="shortcut-item"><kbd>u</kbd> Next unlabeled</span>
+        <span class="shortcut-item"><kbd>1</kbd>–<kbd>5</kbd> Tag</span>
+        <span class="shortcut-item"><kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> Miss difficulty</span>
+        <span class="shortcut-item"><kbd>Esc</kbd> Cancel / blur note</span>
+      </div>
+    </section>
+
+    <!-- Right: Rubric & Queue -->
+    <aside class="side-col">
+      <section class="panel" aria-label="Shot intent rubric">
+        <div class="panel-header">
+          <span class="panel-title">Shot-Intent Rubric</span>
+          <span class="status-pill" id="clipStatusPill">Unlabeled</span>
+        </div>
+
+        <div class="rubric-body" id="rubricButtons">
+          <button type="button" class="cat-btn" data-key="1" disabled>
+            <kbd class="cat-key">1</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Unforced Pot Miss</span>
+              <span class="cat-desc">Clear attacking line to a pocket, attacking pace, no obvious tactical cover; misses or jaws out. Requires difficulty.</span>
+            </span>
+          </button>
+
+          <div class="difficulty-box" id="difficultyBox" aria-live="polite">
+            <div class="difficulty-header">
+              <span id="difficultyPrompt">Select difficulty for Unforced Pot Miss:</span>
+              <button type="button" class="btn-sm" id="btnCancelDifficulty" title="Cancel difficulty selection (Esc)">Esc</button>
+            </div>
+            <div class="difficulty-grid">
+              <button type="button" class="diff-btn" data-diff="routine">
+                <kbd>q</kbd>
+                <span>Routine</span>
+              </button>
+              <button type="button" class="diff-btn" data-diff="medium">
+                <kbd>w</kbd>
+                <span>Medium</span>
+              </button>
+              <button type="button" class="diff-btn" data-diff="tough">
+                <kbd>e</kbd>
+                <span>Tough</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="cat-btn" data-key="2" disabled>
+            <kbd class="cat-key">2</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Intentional Safety / Containing</span>
+              <span class="cat-desc">Defensive speed or angle (rolling up, tapping safe, tying up balls, parking cue ball long) with no realistic pot.</span>
+            </span>
+          </button>
+
+          <button type="button" class="cat-btn" data-key="3" disabled>
+            <kbd class="cat-key">3</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Intentional Snooker / Hook</span>
+              <span class="cat-desc">Deliberate attempt to hide the cue ball behind blocking balls to deny a direct line.</span>
+            </span>
+          </button>
+
+          <button type="button" class="cat-btn" data-key="4" disabled>
+            <kbd class="cat-key">4</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Two-Way Shot</span>
+              <span class="cat-desc">Controlled pocket-speed pot attempt designed so a miss leaves the cue or object ball safe.</span>
+            </span>
+          </button>
+
+          <button type="button" class="cat-btn" data-key="5" disabled>
+            <kbd class="cat-key">5</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Forced / Escape / Unclassifiable</span>
+              <span class="cat-desc">Snooker escapes, forced kicks/banks, cluster breakups with no pot on, or camera-obscured strokes.</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="notes-wrap">
+          <div class="notes-header">
+            <label for="notesInput">Optional Notes</label>
+            <span>Esc to exit typing</span>
+          </div>
+          <textarea id="notesInput" placeholder="Optional edge-case note (hotkeys paused while typing)..." disabled></textarea>
+        </div>
+
+        <div class="rubric-footer">
+          <span class="autosave-text" id="autosaveStatus">No active bundle</span>
+          <button type="button" class="btn-sm" id="btnClearLabel" disabled title="Remove label from current clip">Clear Label</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Clip queue">
+        <div class="panel-header">
+          <span class="panel-title">Queue</span>
+          <div class="queue-filters">
+            <button type="button" class="btn-sm btn-active" id="filterAll">All</button>
+            <button type="button" class="btn-sm" id="filterUnlabeled">Unlabeled</button>
+          </div>
+        </div>
+        <div class="queue-list" id="queueList" role="listbox" aria-label="Blinded clip queue"></div>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const RUBRIC = [
+        { key: "1", code: "unforced_pot_miss", label: "Unforced Pot Miss", requiresDifficulty: true },
+        { key: "2", code: "intentional_safety", label: "Intentional Safety / Containing", requiresDifficulty: false },
+        { key: "3", code: "intentional_snooker", label: "Intentional Snooker / Hook", requiresDifficulty: false },
+        { key: "4", code: "two_way_shot", label: "Two-Way Shot", requiresDifficulty: false },
+        { key: "5", code: "forced_escape_unclassifiable", label: "Forced / Escape / Unclassifiable", requiresDifficulty: false }
+      ];
+
+      const RUBRIC_BY_KEY = Object.create(null);
+      const RUBRIC_BY_CODE = Object.create(null);
+      for (const item of RUBRIC) {
+        RUBRIC_BY_KEY[item.key] = item;
+        RUBRIC_BY_CODE[item.code] = item;
+      }
+
+      const DIFFICULTIES = {
+        q: "routine",
+        w: "medium",
+        e: "tough"
+      };
+      const VALID_DIFFICULTIES = new Set(["routine", "medium", "tough"]);
+      const SPEEDS = [0.5, 0.75, 1.0, 1.25];
+      const CSV_HEADERS = [
+        "clip_id",
+        "category_key",
+        "category_code",
+        "difficulty_code",
+        "notes",
+        "reviewed_at_utc",
+        "playback_count"
+      ];
+      const STORAGE_PREFIX = "billard_clip_reviewer_v1:";
+      const PREFS_KEY = "billard_clip_reviewer_prefs_v1";
+
+      const state = {
+        queue: [], // Array<{ slotKey, clipId, filename, durationSec, objectUrl, missing }>
+        records: Object.create(null), // slotKey -> { category_key, category_code, difficulty_code, notes, reviewed_at_utc, playback_count }
+        currentIndex: -1,
+        bundleFingerprint: null,
+        pendingDifficulty: false,
+        autoAdvance: true,
+        speedIndex: 2, // 1.0x
+        queueFilter: "all", // "all" | "unlabeled"
+        playCycleArmed: true,
+        clearArmedTimer: null,
+        clearArmed: false,
+        toastTimer: null
+      };
+
+      // DOM elements
+      const el = {
+        player: document.getElementById("player"),
+        emptyState: document.getElementById("emptyState"),
+        videoError: document.getElementById("videoError"),
+        videoErrorText: document.getElementById("videoErrorText"),
+        muteBadge: document.getElementById("muteBadge"),
+        progressBadge: document.getElementById("progressBadge"),
+        progressFill: document.getElementById("progressFill"),
+        activeClipId: document.getElementById("activeClipId"),
+        activeClipIndex: document.getElementById("activeClipIndex"),
+        speedReadout: document.getElementById("speedReadout"),
+        playCountReadout: document.getElementById("playCountReadout"),
+        scrubber: document.getElementById("scrubber"),
+        timeReadout: document.getElementById("timeReadout"),
+        btnLoadFolder: document.getElementById("btnLoadFolder"),
+        btnLoadFiles: document.getElementById("btnLoadFiles"),
+        emptyLoadFolder: document.getElementById("emptyLoadFolder"),
+        emptyLoadFiles: document.getElementById("emptyLoadFiles"),
+        btnImportCsv: document.getElementById("btnImportCsv"),
+        btnExportCsv: document.getElementById("btnExportCsv"),
+        btnClearSession: document.getElementById("btnClearSession"),
+        inputFolder: document.getElementById("inputFolder"),
+        inputFiles: document.getElementById("inputFiles"),
+        inputImportCsv: document.getElementById("inputImportCsv"),
+        btnPrev: document.getElementById("btnPrev"),
+        btnPlayPause: document.getElementById("btnPlayPause"),
+        btnReplay: document.getElementById("btnReplay"),
+        btnNext: document.getElementById("btnNext"),
+        btnNextUnlabeled: document.getElementById("btnNextUnlabeled"),
+        speedButtons: Array.from(document.querySelectorAll(".speed-btn")),
+        chkAutoAdvance: document.getElementById("chkAutoAdvance"),
+        clipStatusPill: document.getElementById("clipStatusPill"),
+        catButtons: Array.from(document.querySelectorAll(".cat-btn")),
+        difficultyBox: document.getElementById("difficultyBox"),
+        difficultyPrompt: document.getElementById("difficultyPrompt"),
+        diffButtons: Array.from(document.querySelectorAll(".diff-btn")),
+        btnCancelDifficulty: document.getElementById("btnCancelDifficulty"),
+        notesInput: document.getElementById("notesInput"),
+        autosaveStatus: document.getElementById("autosaveStatus"),
+        btnClearLabel: document.getElementById("btnClearLabel"),
+        filterAll: document.getElementById("filterAll"),
+        filterUnlabeled: document.getElementById("filterUnlabeled"),
+        queueList: document.getElementById("queueList"),
+        toast: document.getElementById("toast")
+      };
+
+      // ---- Utilities ----
+
+      function showToast(message, kind = "info") {
+        el.toast.textContent = message;
+        el.toast.className = "toast visible" + (kind === "error" ? " error" : kind === "warn" ? " warn" : "");
+        clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => {
+          el.toast.classList.remove("visible");
+        }, 2800);
+      }
+
+      function formatTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return "0:00.0";
+        const m = Math.floor(sec / 60);
+        const s = sec - m * 60;
+        const whole = Math.floor(s);
+        const tenths = Math.floor((s - whole) * 10);
+        return `${m}:${String(whole).padStart(2, "0")}.${tenths}`;
+      }
+
+      function basename(pathStr) {
+        return String(pathStr || "").replace(/\\/g, "/").split("/").pop() || "";
+      }
+
+      function stripExt(filename) {
+        const idx = filename.lastIndexOf(".");
+        return idx > 0 ? filename.slice(0, idx) : filename;
+      }
+
+      function naturalCompare(a, b) {
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+      }
+
+      // Deterministic 64-bit fingerprint (two 32-bit FNV-1a lanes) for localStorage keying
+      function computeBundleFingerprint(queueItems) {
+        const payload = queueItems.map((item) => item.clipId).join("\n");
+        let h1 = 0x811c9dc5;
+        let h2 = 0x01000193;
+        for (let i = 0; i < payload.length; i++) {
+          const ch = payload.charCodeAt(i);
+          h1 ^= ch;
+          h1 = Math.imul(h1, 0x01000193);
+          h2 ^= (ch + (i & 0xff));
+          h2 = Math.imul(h2, 0x85ebca6b);
+        }
+        return (
+          queueItems.length +
+          "_" +
+          (h1 >>> 0).toString(16).padStart(8, "0") +
+          (h2 >>> 0).toString(16).padStart(8, "0")
+        );
+      }
+
+      function emptyRecord() {
+        return {
+          category_key: "",
+          category_code: "",
+          difficulty_code: "",
+          notes: "",
+          reviewed_at_utc: "",
+          playback_count: 0
+        };
+      }
+
+      function getRecord(slotKey) {
+        if (!state.records[slotKey]) {
+          state.records[slotKey] = emptyRecord();
+        }
+        return state.records[slotKey];
+      }
+
+      function isLabeled(rec) {
+        if (!rec || !rec.category_key || !rec.category_code) return false;
+        const cat = RUBRIC_BY_KEY[rec.category_key];
+        if (!cat) return false;
+        if (cat.requiresDifficulty) {
+          return VALID_DIFFICULTIES.has(rec.difficulty_code);
+        }
+        return true;
+      }
+
+      function enforceMute() {
+        el.player.defaultMuted = true;
+        el.player.muted = true;
+        el.player.volume = 0;
+      }
+
+      function loadPrefs() {
+        try {
+          const raw = localStorage.getItem(PREFS_KEY);
+          if (!raw) return;
+          const prefs = JSON.parse(raw);
+          if (typeof prefs.autoAdvance === "boolean") {
+            state.autoAdvance = prefs.autoAdvance;
+            el.chkAutoAdvance.checked = prefs.autoAdvance;
+          }
+          if (Number.isInteger(prefs.speedIndex) && prefs.speedIndex >= 0 && prefs.speedIndex < SPEEDS.length) {
+            state.speedIndex = prefs.speedIndex;
+          }
+        } catch (_) {
+          // Ignore storage access errors
+        }
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(PREFS_KEY, JSON.stringify({
+            autoAdvance: state.autoAdvance,
+            speedIndex: state.speedIndex
+          }));
+        } catch (_) {
+          // Ignore storage access errors
+        }
+      }
+
+      // ---- RFC-4180 CSV Parse & Serialize ----
+
+      function parseCsv(text) {
+        const rows = [];
+        let row = [];
+        let field = "";
+        let inQuotes = false;
+        // Strip UTF-8 BOM if present
+        const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
+        for (let i = 0; i < src.length; i++) {
+          const ch = src[i];
+          if (inQuotes) {
+            if (ch === "\"") {
+              if (src[i + 1] === "\"") {
+                field += "\"";
+                i++;
+              } else {
+                inQuotes = false;
+              }
+            } else {
+              field += ch;
+            }
+          } else if (ch === "\"") {
+            inQuotes = true;
+          } else if (ch === ",") {
+            row.push(field);
+            field = "";
+          } else if (ch === "\r") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+            if (src[i + 1] === "\n") i++;
+          } else if (ch === "\n") {
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = "";
+          } else {
+            field += ch;
+          }
+        }
+        if (field.length > 0 || row.length > 0) {
+          row.push(field);
+          rows.push(row);
+        }
+        return rows.filter((r) => !(r.length === 1 && r[0].trim() === ""));
+      }
+
+      function csvEscape(value) {
+        const str = value === null || value === undefined ? "" : String(value);
+        if (/[",\r\n]/.test(str)) {
+          return "\"" + str.replace(/"/g, "\"\"") + "\"";
+        }
+        return str;
+      }
+
+      function serializeCsv(headers, rowObjects) {
+        const lines = [headers.map(csvEscape).join(",")];
+        for (const obj of rowObjects) {
+          lines.push(headers.map((h) => csvEscape(obj[h])).join(","));
+        }
+        return lines.join("\r\n") + "\r\n";
+      }
+
+      // ---- Persistence (localStorage) ----
+
+      function storageKey() {
+        return state.bundleFingerprint ? STORAGE_PREFIX + state.bundleFingerprint : null;
+      }
+
+      function saveSession() {
+        const key = storageKey();
+        if (!key) return;
+        const payload = {
+          version: 1,
+          currentIndex: state.currentIndex,
+          updatedAt: new Date().toISOString(),
+          records: state.records
+        };
+        try {
+          localStorage.setItem(key, JSON.stringify(payload));
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2, "0");
+          const mm = String(now.getMinutes()).padStart(2, "0");
+          const ss = String(now.getSeconds()).padStart(2, "0");
+          el.autosaveStatus.textContent = `Saved ${hh}:${mm}:${ss}`;
+        } catch (err) {
+          el.autosaveStatus.textContent = "Autosave failed";
+          showToast("localStorage quota reached — export CSV to back up.", "warn");
+        }
+      }
+
+      function restoreSession() {
+        const key = storageKey();
+        if (!key) return false;
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return false;
+          const payload = JSON.parse(raw);
+          if (payload && typeof payload.records === "object" && payload.records !== null) {
+            for (const item of state.queue) {
+              const saved = payload.records[item.slotKey] || payload.records[item.clipId];
+              if (saved && typeof saved === "object") {
+                state.records[item.slotKey] = {
+                  category_key: String(saved.category_key || ""),
+                  category_code: String(saved.category_code || ""),
+                  difficulty_code: String(saved.difficulty_code || ""),
+                  notes: String(saved.notes || ""),
+                  reviewed_at_utc: String(saved.reviewed_at_utc || ""),
+                  playback_count: Number.isFinite(Number(saved.playback_count)) ? Math.max(0, Math.floor(Number(saved.playback_count))) : 0
+                };
+              }
+            }
+          }
+          if (Number.isInteger(payload.currentIndex) && payload.currentIndex >= 0 && payload.currentIndex < state.queue.length) {
+            state.currentIndex = payload.currentIndex;
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      // ---- Bundle Loading ----
+
+      function revokeObjectUrls() {
+        for (const item of state.queue) {
+          if (item.objectUrl) {
+            URL.revokeObjectURL(item.objectUrl);
+          }
+        }
+      }
+
+      async function loadFilesList(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+
+        const videoMapExact = new Map();
+        const videoMapLower = new Map();
+        const mp4Files = [];
+        let queueCsvFile = null;
+
+        for (const file of files) {
+          const name = basename(file.name);
+          const lower = name.toLowerCase();
+          if (lower === "review_queue.csv") {
+            queueCsvFile = file;
+          } else if (lower.endsWith(".mp4")) {
+            mp4Files.push(file);
+            if (!videoMapExact.has(name)) videoMapExact.set(name, file);
+            if (!videoMapLower.has(lower)) videoMapLower.set(lower, file);
+          }
+        }
+
+        const newQueue = [];
+        let usedQueueCsv = false;
+        let missingCount = 0;
+
+        if (queueCsvFile) {
+          try {
+            const text = await queueCsvFile.text();
+            const rows = parseCsv(text);
+            if (rows.length >= 2) {
+              const header = rows[0].map((h) => h.trim().toLowerCase());
+              const idIdx = header.indexOf("clip_id");
+              const fnIdx = header.indexOf("filename");
+              const durIdx = header.indexOf("duration_sec");
+              if (idIdx >= 0 && fnIdx >= 0) {
+                usedQueueCsv = true;
+                for (let i = 1; i < rows.length; i++) {
+                  const r = rows[i];
+                  const clipId = String(r[idIdx] || "").trim();
+                  const rawFn = String(r[fnIdx] || "").trim();
+                  const baseFn = basename(rawFn);
+                  if (!clipId && !baseFn) continue;
+                  const finalClipId = clipId || stripExt(baseFn);
+                  const matchedFile =
+                    videoMapExact.get(baseFn) ||
+                    videoMapLower.get(baseFn.toLowerCase()) ||
+                    null;
+                  const durVal = durIdx >= 0 ? Number(r[durIdx]) : NaN;
+                  if (!matchedFile) missingCount++;
+                  // Each queue row receives its own independent object URL and slot
+                  newQueue.push({
+                    slotKey: "", // assigned below
+                    clipId: finalClipId,
+                    filename: baseFn,
+                    durationSec: Number.isFinite(durVal) && durVal > 0 ? durVal : null,
+                    objectUrl: matchedFile ? URL.createObjectURL(matchedFile) : null,
+                    missing: !matchedFile
+                  });
+                }
+              }
+            }
+          } catch (err) {
+            showToast("Could not parse review_queue.csv; falling back to .mp4 sort.", "warn");
+          }
+        }
+
+        if (!usedQueueCsv) {
+          mp4Files.sort((a, b) => naturalCompare(basename(a.name), basename(b.name)));
+          for (const file of mp4Files) {
+            const name = basename(file.name);
+            newQueue.push({
+              slotKey: "",
+              clipId: stripExt(name),
+              filename: name,
+              durationSec: null,
+              objectUrl: URL.createObjectURL(file),
+              missing: false
+            });
+          }
+        }
+
+        if (!newQueue.length) {
+          showToast("No .mp4 clips found in the selected files.", "error");
+          return;
+        }
+
+        // Assign unique slotKeys while keeping clipId intact; exact duplicate clip_ids stay independent
+        const seenCounts = Object.create(null);
+        for (const item of newQueue) {
+          seenCounts[item.clipId] = (seenCounts[item.clipId] || 0) + 1;
+        }
+        const runningCounts = Object.create(null);
+        for (let i = 0; i < newQueue.length; i++) {
+          const item = newQueue[i];
+          if (seenCounts[item.clipId] > 1) {
+            runningCounts[item.clipId] = (runningCounts[item.clipId] || 0) + 1;
+            item.slotKey = `${item.clipId}__slot_${i}_${runningCounts[item.clipId]}`;
+          } else {
+            item.slotKey = item.clipId;
+          }
+        }
+
+        revokeObjectUrls();
+        state.queue = newQueue;
+        state.records = Object.create(null);
+        state.bundleFingerprint = computeBundleFingerprint(newQueue);
+        state.currentIndex = 0;
+        state.pendingDifficulty = false;
+
+        const restored = restoreSession();
+        setControlsEnabled(true);
+        loadClipAt(state.currentIndex, false);
+        updateSummary();
+        renderQueue();
+
+        if (missingCount > 0) {
+          showToast(`Loaded ${newQueue.length} clips (${missingCount} file(s) missing from folder).`, "warn");
+        } else if (restored) {
+          const labeledCount = countLabeled();
+          showToast(`Resumed session: ${labeledCount} / ${newQueue.length} clips labeled.`);
+        } else if (usedQueueCsv) {
+          showToast(`Loaded ${newQueue.length} clips in review_queue.csv order.`);
+        } else {
+          showToast(`Loaded ${newQueue.length} .mp4 clips.`);
+        }
+      }
+
+      // Recursive drag-and-drop directory reader (works offline in Chromium/Firefox/Edge)
+      async function readDroppedEntries(dataTransfer) {
+        const items = dataTransfer.items;
+        if (!items || !items.length || !items[0].webkitGetAsEntry) {
+          return Array.from(dataTransfer.files || []);
+        }
+        const collected = [];
+
+        async function traverseEntry(entry) {
+          if (!entry) return;
+          if (entry.isFile) {
+            await new Promise((resolve) => {
+              entry.file(
+                (file) => {
+                  collected.push(file);
+                  resolve();
+                },
+                () => resolve()
+              );
+            });
+          } else if (entry.isDirectory) {
+            const reader = entry.createReader();
+            await new Promise((resolve) => {
+              const readBatch = () => {
+                reader.readEntries(
+                  async (entries) => {
+                    if (!entries || !entries.length) {
+                      resolve();
+                      return;
+                    }
+                    for (const child of entries) {
+                      await traverseEntry(child);
+                    }
+                    readBatch();
+                  },
+                  () => resolve()
+                );
+              };
+              readBatch();
+            });
+          }
+        }
+
+        const roots = [];
+        for (const item of items) {
+          const entry = item.webkitGetAsEntry();
+          if (entry) roots.push(entry);
+        }
+        for (const root of roots) {
+          await traverseEntry(root);
+        }
+        return collected;
+      }
+
+      // ---- UI State & Rendering ----
+
+      function setControlsEnabled(enabled) {
+        el.btnImportCsv.disabled = !enabled;
+        el.btnExportCsv.disabled = !enabled;
+        el.btnClearSession.disabled = !enabled;
+        el.btnPrev.disabled = !enabled;
+        el.btnPlayPause.disabled = !enabled;
+        el.btnReplay.disabled = !enabled;
+        el.btnNext.disabled = !enabled;
+        el.btnNextUnlabeled.disabled = !enabled;
+        el.scrubber.disabled = !enabled;
+        el.notesInput.disabled = !enabled;
+        el.btnClearLabel.disabled = !enabled;
+        for (const btn of el.speedButtons) btn.disabled = !enabled;
+        for (const btn of el.catButtons) btn.disabled = !enabled;
+      }
+
+      function countLabeled() {
+        let count = 0;
+        for (const item of state.queue) {
+          if (isLabeled(state.records[item.slotKey])) count++;
+        }
+        return count;
+      }
+
+      function updateSummary() {
+        const total = state.queue.length;
+        const labeled = countLabeled();
+        el.progressBadge.innerHTML = `<strong>${labeled}</strong> / ${total} labeled`;
+        const pct = total > 0 ? Math.round((labeled / total) * 100) : 0;
+        el.progressFill.style.width = `${pct}%`;
+      }
+
+      function updateSpeedUI() {
+        const spd = SPEEDS[state.speedIndex];
+        el.player.playbackRate = spd;
+        el.speedReadout.textContent = `${spd}x`;
+        for (const btn of el.speedButtons) {
+          const val = Number(btn.dataset.speed);
+          btn.classList.toggle("btn-active", Math.abs(val - spd) < 0.001);
+        }
+      }
+
+      function updateRubricUI() {
+        const item = state.queue[state.currentIndex];
+        if (!item) {
+          el.clipStatusPill.textContent = "Unlabeled";
+          el.clipStatusPill.className = "status-pill";
+          el.difficultyBox.classList.remove("visible");
+          for (const btn of el.catButtons) {
+            btn.classList.remove("selected", "pending");
+          }
+          el.btnClearLabel.disabled = true;
+          return;
+        }
+
+        const rec = getRecord(item.slotKey);
+        const labeled = isLabeled(rec);
+        const showDiff = state.pendingDifficulty || rec.category_key === "1";
+
+        for (const btn of el.catButtons) {
+          const key = btn.dataset.key;
+          const isPendingThis = state.pendingDifficulty && key === "1";
+          const isSelectedThis = !state.pendingDifficulty && rec.category_key === key && labeled;
+          btn.classList.toggle("pending", isPendingThis);
+          btn.classList.toggle("selected", isSelectedThis);
+        }
+
+        el.difficultyBox.classList.toggle("visible", showDiff);
+        if (state.pendingDifficulty) {
+          el.difficultyPrompt.textContent = "Select difficulty for Unforced Pot Miss (q / w / e):";
+        } else if (rec.category_key === "1" && rec.difficulty_code) {
+          el.difficultyPrompt.textContent = "Unforced Pot Miss difficulty (change with q / w / e):";
+        }
+
+        for (const btn of el.diffButtons) {
+          btn.classList.toggle("selected", !state.pendingDifficulty && rec.difficulty_code === btn.dataset.diff && rec.category_key === "1");
+        }
+
+        if (state.pendingDifficulty) {
+          el.clipStatusPill.textContent = "Pick difficulty (q/w/e)";
+          el.clipStatusPill.className = "status-pill pending";
+        } else if (labeled) {
+          const cat = RUBRIC_BY_KEY[rec.category_key];
+          const suffix = cat.requiresDifficulty ? ` · ${rec.difficulty_code}` : "";
+          el.clipStatusPill.textContent = `[${cat.key}] ${cat.label}${suffix}`;
+          el.clipStatusPill.className = "status-pill tagged";
+        } else {
+          el.clipStatusPill.textContent = "Unlabeled";
+          el.clipStatusPill.className = "status-pill";
+        }
+
+        el.btnClearLabel.disabled = !(rec.category_key || rec.notes);
+        el.playCountReadout.textContent = `Plays: ${rec.playback_count || 0}`;
+      }
+
+      function renderQueue() {
+        const frag = document.createDocumentFragment();
+        let activeRowEl = null;
+
+        for (let i = 0; i < state.queue.length; i++) {
+          const item = state.queue[i];
+          const rec = state.records[item.slotKey];
+          const labeled = isLabeled(rec);
+
+          if (state.queueFilter === "unlabeled" && labeled) continue;
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "queue-row" + (i === state.currentIndex ? " active" : "");
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", i === state.currentIndex ? "true" : "false");
+
+          const left = document.createElement("span");
+          left.className = "queue-row-left";
+
+          const idxSpan = document.createElement("span");
+          idxSpan.className = "queue-idx";
+          idxSpan.textContent = String(i + 1);
+
+          const idSpan = document.createElement("span");
+          idSpan.textContent = item.clipId;
+
+          left.appendChild(idxSpan);
+          left.appendChild(idSpan);
+
+          const tagSpan = document.createElement("span");
+          if (labeled) {
+            tagSpan.className = `queue-tag k${rec.category_key}`;
+            tagSpan.textContent =
+              rec.category_key === "1"
+                ? `1:${rec.difficulty_code[0].toUpperCase()}`
+                : `K${rec.category_key}`;
+          } else {
+            tagSpan.className = "queue-tag none";
+            tagSpan.textContent = item.missing ? "missing" : "—";
+          }
+
+          btn.appendChild(left);
+          btn.appendChild(tagSpan);
+
+          btn.addEventListener("click", () => {
+            loadClipAt(i, true);
+          });
+
+          if (i === state.currentIndex) activeRowEl = btn;
+          frag.appendChild(btn);
+        }
+
+        el.queueList.innerHTML = "";
+        el.queueList.appendChild(frag);
+        if (activeRowEl) {
+          activeRowEl.scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      // ---- Playback & Navigation ----
+
+      function loadClipAt(index, autoplay = true) {
+        if (!state.queue.length) return;
+        const clamped = Math.max(0, Math.min(state.queue.length - 1, index));
+        state.currentIndex = clamped;
+        state.pendingDifficulty = false;
+        state.playCycleArmed = true;
+
+        const item = state.queue[clamped];
+        const rec = getRecord(item.slotKey);
+
+        el.emptyState.style.display = "none";
+        el.activeClipId.textContent = item.clipId;
+        el.activeClipIndex.textContent = `${clamped + 1} / ${state.queue.length}`;
+        el.notesInput.value = rec.notes || "";
+        el.scrubber.value = "0";
+        el.timeReadout.textContent = `0:00.0 / ${formatTime(item.durationSec || 0)}`;
+
+        enforceMute();
+
+        if (item.missing || !item.objectUrl) {
+          el.player.removeAttribute("src");
+          el.player.load();
+          el.videoError.classList.add("visible");
+          el.videoErrorText.textContent = `Clip "${item.clipId}" was listed in review_queue.csv but its video file was not selected.`;
+          el.btnPlayPause.textContent = "Play";
+        } else {
+          el.videoError.classList.remove("visible");
+          el.player.src = item.objectUrl;
+          el.player.load();
+          updateSpeedUI();
+          if (autoplay) {
+            const p = el.player.play();
+            if (p && typeof p.catch === "function") {
+              p.catch(() => {
+                el.btnPlayPause.textContent = "Play";
+              });
+            }
+          } else {
+            el.btnPlayPause.textContent = "Play";
+          }
+        }
+
+        updateRubricUI();
+        renderQueue();
+        saveSession();
+      }
+
+      function togglePlayPause() {
+        const item = state.queue[state.currentIndex];
+        if (!item || item.missing) return;
+        enforceMute();
+        if (el.player.paused || el.player.ended) {
+          if (el.player.ended) {
+            el.player.currentTime = 0;
+            state.playCycleArmed = true;
+          }
+          const p = el.player.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } else {
+          el.player.pause();
+        }
+      }
+
+      function replayClip() {
+        const item = state.queue[state.currentIndex];
+        if (!item || item.missing) return;
+        enforceMute();
+        el.player.currentTime = 0;
+        state.playCycleArmed = true;
+        updateSpeedUI();
+        const p = el.player.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+
+      function stepSpeed(delta) {
+        const next = Math.max(0, Math.min(SPEEDS.length - 1, state.speedIndex + delta));
+        if (next === state.speedIndex) return;
+        state.speedIndex = next;
+        updateSpeedUI();
+        savePrefs();
+        showToast(`Speed: ${SPEEDS[state.speedIndex]}x`);
+      }
+
+      function setSpeed(speedVal) {
+        const idx = SPEEDS.findIndex((s) => Math.abs(s - speedVal) < 0.001);
+        if (idx < 0) return;
+        state.speedIndex = idx;
+        updateSpeedUI();
+        savePrefs();
+      }
+
+      function jumpNextUnlabeled() {
+        if (!state.queue.length) return;
+        const n = state.queue.length;
+        for (let offset = 1; offset <= n; offset++) {
+          const idx = (state.currentIndex + offset) % n;
+          if (!isLabeled(state.records[state.queue[idx].slotKey])) {
+            loadClipAt(idx, true);
+            return;
+          }
+        }
+        showToast("All clips in this bundle are labeled.");
+      }
+
+      function maybeAutoAdvance() {
+        if (!state.autoAdvance) return;
+        if (state.currentIndex < state.queue.length - 1) {
+          setTimeout(() => {
+            if (!state.pendingDifficulty) {
+              loadClipAt(state.currentIndex + 1, true);
+            }
+          }, 140);
+        } else {
+          showToast("Reached the end of the queue.");
+        }
+      }
+
+      // ---- Tagging ----
+
+      function handleCategorySelect(key) {
+        const item = state.queue[state.currentIndex];
+        if (!item) return;
+        const cat = RUBRIC_BY_KEY[key];
+        if (!cat) return;
+
+        if (cat.requiresDifficulty) {
+          state.pendingDifficulty = true;
+          updateRubricUI();
+          return;
+        }
+
+        state.pendingDifficulty = false;
+        const rec = getRecord(item.slotKey);
+        rec.category_key = cat.key;
+        rec.category_code = cat.code;
+        rec.difficulty_code = "";
+        rec.reviewed_at_utc = new Date().toISOString();
+
+        saveSession();
+        updateSummary();
+        updateRubricUI();
+        renderQueue();
+        maybeAutoAdvance();
+      }
+
+      function handleDifficultySelect(diffCode) {
+        const item = state.queue[state.currentIndex];
+        if (!item || !VALID_DIFFICULTIES.has(diffCode)) return;
+        const rec = getRecord(item.slotKey);
+
+        // Allow confirming pending state or updating existing category 1 label
+        if (!state.pendingDifficulty && rec.category_key !== "1") return;
+
+        state.pendingDifficulty = false;
+        rec.category_key = "1";
+        rec.category_code = "unforced_pot_miss";
+        rec.difficulty_code = diffCode;
+        rec.reviewed_at_utc = new Date().toISOString();
+
+        saveSession();
+        updateSummary();
+        updateRubricUI();
+        renderQueue();
+        maybeAutoAdvance();
+      }
+
+      function clearCurrentLabel() {
+        const item = state.queue[state.currentIndex];
+        if (!item) return;
+        const rec = getRecord(item.slotKey);
+        rec.category_key = "";
+        rec.category_code = "";
+        rec.difficulty_code = "";
+        rec.reviewed_at_utc = "";
+        state.pendingDifficulty = false;
+        saveSession();
+        updateSummary();
+        updateRubricUI();
+        renderQueue();
+        showToast("Cleared label for current clip.");
+      }
+
+      // ---- CSV Import & Export ----
+
+      async function importLabelsCsv(file) {
+        if (!file || !state.queue.length) return;
+        try {
+          const text = await file.text();
+          const rows = parseCsv(text);
+          if (rows.length < 2) {
+            showToast("CSV file is empty or missing header row.", "error");
+            return;
+          }
+          const header = rows[0].map((h) => h.trim());
+          const idx = (name) => header.indexOf(name);
+          const idCol = idx("clip_id");
+          const keyCol = idx("category_key");
+          const codeCol = idx("category_code");
+          const diffCol = idx("difficulty_code");
+          const notesCol = idx("notes");
+          const timeCol = idx("reviewed_at_utc");
+          const playCol = idx("playback_count");
+
+          if (idCol < 0) {
+            showToast("CSV missing required 'clip_id' column.", "error");
+            return;
+          }
+
+          // Build map clipId -> queue items (preserving order for exact duplicate IDs)
+          const queueByClipId = new Map();
+          for (const item of state.queue) {
+            if (!queueByClipId.has(item.clipId)) queueByClipId.set(item.clipId, []);
+            queueByClipId.get(item.clipId).push(item);
+          }
+          const consumeIdx = new Map();
+
+          let matched = 0;
+          let unmatched = 0;
+
+          for (let i = 1; i < rows.length; i++) {
+            const r = rows[i];
+            const clipId = String(r[idCol] || "").trim();
+            if (!clipId) continue;
+            const list = queueByClipId.get(clipId);
+            if (!list || !list.length) {
+              unmatched++;
+              continue;
+            }
+            const used = consumeIdx.get(clipId) || 0;
+            if (used >= list.length) {
+              unmatched++;
+              continue;
+            }
+            const target = list[used];
+            consumeIdx.set(clipId, used + 1);
+
+            const rec = getRecord(target.slotKey);
+            let catKey = keyCol >= 0 ? String(r[keyCol] || "").trim() : "";
+            let catCode = codeCol >= 0 ? String(r[codeCol] || "").trim() : "";
+            if (!catKey && catCode && RUBRIC_BY_CODE[catCode]) {
+              catKey = RUBRIC_BY_CODE[catCode].key;
+            }
+            if (catKey && RUBRIC_BY_KEY[catKey] && !catCode) {
+              catCode = RUBRIC_BY_KEY[catKey].code;
+            }
+
+            if (catKey && RUBRIC_BY_KEY[catKey]) {
+              rec.category_key = catKey;
+              rec.category_code = RUBRIC_BY_KEY[catKey].code;
+              const diffVal = diffCol >= 0 ? String(r[diffCol] || "").trim().toLowerCase() : "";
+              rec.difficulty_code =
+                RUBRIC_BY_KEY[catKey].requiresDifficulty && VALID_DIFFICULTIES.has(diffVal)
+                  ? diffVal
+                  : "";
+              rec.reviewed_at_utc =
+                timeCol >= 0 && r[timeCol] ? String(r[timeCol]).trim() : new Date().toISOString();
+            }
+
+            if (notesCol >= 0 && r[notesCol] !== undefined) {
+              rec.notes = String(r[notesCol]);
+            }
+            if (playCol >= 0 && r[playCol] !== undefined && r[playCol] !== "") {
+              const pc = Math.floor(Number(r[playCol]));
+              if (Number.isFinite(pc) && pc >= 0) rec.playback_count = pc;
+            }
+            matched++;
+          }
+
+          const curItem = state.queue[state.currentIndex];
+          if (curItem) {
+            el.notesInput.value = getRecord(curItem.slotKey).notes || "";
+          }
+          saveSession();
+          updateSummary();
+          updateRubricUI();
+          renderQueue();
+
+          const suffix = unmatched > 0 ? ` (${unmatched} unmatched)` : "";
+          showToast(`Imported ${matched} row(s)${suffix}.`, unmatched > 0 ? "warn" : "info");
+        } catch (err) {
+          showToast("Failed to import CSV file.", "error");
+        }
+      }
+
+      function exportLabelsCsv() {
+        if (!state.queue.length) return;
+        const rows = state.queue.map((item) => {
+          const rec = state.records[item.slotKey] || emptyRecord();
+          return {
+            clip_id: item.clipId,
+            category_key: rec.category_key || "",
+            category_code: rec.category_code || "",
+            difficulty_code: rec.difficulty_code || "",
+            notes: rec.notes || "",
+            reviewed_at_utc: rec.reviewed_at_utc || "",
+            playback_count: rec.playback_count || 0
+          };
+        });
+
+        const csvContent = serializeCsv(CSV_HEADERS, rows);
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "review_labels.csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        const unlabeled = state.queue.length - countLabeled();
+        if (unlabeled > 0) {
+          showToast(`Exported review_labels.csv (${unlabeled} clip(s) still unlabeled).`, "warn");
+        } else {
+          showToast("Exported review_labels.csv (all clips labeled).");
+        }
+      }
+
+      // Guarded two-step Clear Session
+      function handleClearSessionClick() {
+        if (!state.queue.length) return;
+        if (!state.clearArmed) {
+          state.clearArmed = true;
+          el.btnClearSession.textContent = "Confirm Clear?";
+          showToast("Click 'Confirm Clear?' again to reset all saved labels for this bundle.", "warn");
+          clearTimeout(state.clearArmedTimer);
+          state.clearArmedTimer = setTimeout(() => {
+            state.clearArmed = false;
+            el.btnClearSession.textContent = "Clear Session";
+          }, 4000);
+          return;
+        }
+
+        clearTimeout(state.clearArmedTimer);
+        state.clearArmed = false;
+        el.btnClearSession.textContent = "Clear Session";
+
+        const key = storageKey();
+        if (key) {
+          try {
+            localStorage.removeItem(key);
+          } catch (_) {
+            // Ignore
+          }
+        }
+        state.records = Object.create(null);
+        state.pendingDifficulty = false;
+        state.currentIndex = 0;
+        loadClipAt(0, false);
+        el.autosaveStatus.textContent = "Session cleared";
+        updateSummary();
+        renderQueue();
+        showToast("Cleared saved session for this bundle.");
+      }
+
+      // ---- Event Listeners ----
+
+      el.btnLoadFolder.addEventListener("click", () => el.inputFolder.click());
+      el.emptyLoadFolder.addEventListener("click", () => el.inputFolder.click());
+      el.btnLoadFiles.addEventListener("click", () => el.inputFiles.click());
+      el.emptyLoadFiles.addEventListener("click", () => el.inputFiles.click());
+      el.btnImportCsv.addEventListener("click", () => el.inputImportCsv.click());
+      el.btnExportCsv.addEventListener("click", exportLabelsCsv);
+      el.btnClearSession.addEventListener("click", handleClearSessionClick);
+
+      el.inputFolder.addEventListener("change", (e) => {
+        loadFilesList(e.target.files);
+        e.target.value = "";
+      });
+      el.inputFiles.addEventListener("change", (e) => {
+        loadFilesList(e.target.files);
+        e.target.value = "";
+      });
+      el.inputImportCsv.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) {
+          importLabelsCsv(e.target.files[0]);
+        }
+        e.target.value = "";
+      });
+
+      // Drag and drop
+      let dragDepth = 0;
+      window.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth++;
+        document.body.classList.add("drag-active");
+      });
+      window.addEventListener("dragover", (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener("dragleave", (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) document.body.classList.remove("drag-active");
+      });
+      window.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        document.body.classList.remove("drag-active");
+        const files = await readDroppedEntries(e.dataTransfer);
+        loadFilesList(files);
+      });
+
+      // Video element strict muting & playback count tracking
+      el.player.addEventListener("loadstart", enforceMute);
+      el.player.addEventListener("loadedmetadata", () => {
+        enforceMute();
+        updateSpeedUI();
+        el.timeReadout.textContent = `${formatTime(el.player.currentTime)} / ${formatTime(el.player.duration)}`;
+      });
+      el.player.addEventListener("volumechange", () => {
+        if (!el.player.muted || el.player.volume !== 0) {
+          enforceMute();
+        }
+      });
+      el.player.addEventListener("play", () => {
+        enforceMute();
+        el.btnPlayPause.textContent = "Pause";
+      });
+      el.player.addEventListener("playing", () => {
+        enforceMute();
+        el.btnPlayPause.textContent = "Pause";
+        const item = state.queue[state.currentIndex];
+        if (item && state.playCycleArmed) {
+          const rec = getRecord(item.slotKey);
+          rec.playback_count = (rec.playback_count || 0) + 1;
+          state.playCycleArmed = false;
+          el.playCountReadout.textContent = `Plays: ${rec.playback_count}`;
+          saveSession();
+        }
+      });
+      el.player.addEventListener("pause", () => {
+        el.btnPlayPause.textContent = "Play";
+      });
+      el.player.addEventListener("ended", () => {
+        el.btnPlayPause.textContent = "Play";
+        state.playCycleArmed = true;
+      });
+      el.player.addEventListener("timeupdate", () => {
+        const dur = el.player.duration;
+        if (Number.isFinite(dur) && dur > 0) {
+          el.scrubber.value = String(Math.round((el.player.currentTime / dur) * 1000));
+          el.timeReadout.textContent = `${formatTime(el.player.currentTime)} / ${formatTime(dur)}`;
+        }
+      });
+      el.player.addEventListener("error", () => {
+        const item = state.queue[state.currentIndex];
+        if (item && !item.missing) {
+          el.videoError.classList.add("visible");
+          el.videoErrorText.textContent = `Browser could not decode "${item.clipId}".`;
+        }
+      });
+
+      el.scrubber.addEventListener("input", () => {
+        const dur = el.player.duration;
+        if (Number.isFinite(dur) && dur > 0) {
+          el.player.currentTime = (Number(el.scrubber.value) / 1000) * dur;
+        }
+      });
+
+      el.btnPrev.addEventListener("click", () => loadClipAt(state.currentIndex - 1, true));
+      el.btnNext.addEventListener("click", () => loadClipAt(state.currentIndex + 1, true));
+      el.btnPlayPause.addEventListener("click", togglePlayPause);
+      el.btnReplay.addEventListener("click", replayClip);
+      el.btnNextUnlabeled.addEventListener("click", jumpNextUnlabeled);
+
+      for (const btn of el.speedButtons) {
+        btn.addEventListener("click", () => setSpeed(Number(btn.dataset.speed)));
+      }
+
+      el.chkAutoAdvance.addEventListener("change", () => {
+        state.autoAdvance = el.chkAutoAdvance.checked;
+        savePrefs();
+      });
+
+      for (const btn of el.catButtons) {
+        btn.addEventListener("click", () => handleCategorySelect(btn.dataset.key));
+      }
+      for (const btn of el.diffButtons) {
+        btn.addEventListener("click", () => handleDifficultySelect(btn.dataset.diff));
+      }
+      el.btnCancelDifficulty.addEventListener("click", () => {
+        state.pendingDifficulty = false;
+        updateRubricUI();
+      });
+      el.btnClearLabel.addEventListener("click", clearCurrentLabel);
+
+      el.notesInput.addEventListener("input", () => {
+        const item = state.queue[state.currentIndex];
+        if (!item) return;
+        const rec = getRecord(item.slotKey);
+        rec.notes = el.notesInput.value;
+        saveSession();
+      });
+
+      el.filterAll.addEventListener("click", () => {
+        state.queueFilter = "all";
+        el.filterAll.classList.add("btn-active");
+        el.filterUnlabeled.classList.remove("btn-active");
+        renderQueue();
+      });
+      el.filterUnlabeled.addEventListener("click", () => {
+        state.queueFilter = "unlabeled";
+        el.filterUnlabeled.classList.add("btn-active");
+        el.filterAll.classList.remove("btn-active");
+        renderQueue();
+      });
+
+      // Global keyboard shortcuts
+      document.addEventListener("keydown", (e) => {
+        const target = e.target;
+        const isTyping =
+          target &&
+          (target.tagName === "TEXTAREA" ||
+            target.tagName === "INPUT" && target.type !== "checkbox" && target.type !== "range" ||
+            target.isContentEditable);
+
+        if (isTyping) {
+          if (e.key === "Escape") {
+            target.blur();
+            e.preventDefault();
+          }
+          return;
+        }
+
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!state.queue.length) return;
+
+        const key = e.key;
+        const lower = key.toLowerCase();
+
+        if (key === "Escape") {
+          if (state.pendingDifficulty) {
+            state.pendingDifficulty = false;
+            updateRubricUI();
+            e.preventDefault();
+          }
+          return;
+        }
+
+        if (key === " ") {
+          e.preventDefault();
+          togglePlayPause();
+          return;
+        }
+
+        if (lower === "r") {
+          e.preventDefault();
+          replayClip();
+          return;
+        }
+
+        if (key === "[") {
+          e.preventDefault();
+          stepSpeed(-1);
+          return;
+        }
+
+        if (key === "]") {
+          e.preventDefault();
+          stepSpeed(1);
+          return;
+        }
+
+        if (key === "ArrowLeft" || lower === "p") {
+          e.preventDefault();
+          loadClipAt(state.currentIndex - 1, true);
+          return;
+        }
+
+        if (key === "ArrowRight" || lower === "n") {
+          e.preventDefault();
+          loadClipAt(state.currentIndex + 1, true);
+          return;
+        }
+
+        if (lower === "u") {
+          e.preventDefault();
+          jumpNextUnlabeled();
+          return;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(RUBRIC_BY_KEY, key)) {
+          e.preventDefault();
+          handleCategorySelect(key);
+          return;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(DIFFICULTIES, lower)) {
+          const item = state.queue[state.currentIndex];
+          const rec = item ? getRecord(item.slotKey) : null;
+          if (state.pendingDifficulty || (rec && rec.category_key === "1")) {
+            e.preventDefault();
+            handleDifficultySelect(DIFFICULTIES[lower]);
+          }
+        }
+      });
+
+      // Init
+      loadPrefs();
+      enforceMute();
+      updateSpeedUI();
+    })();
+  </script>
+</body>
+</html>

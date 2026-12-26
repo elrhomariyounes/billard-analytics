@@ -1,0 +1,32 @@
+# Enforce LF line endings across Windows <-> Colab Linux
+* text=auto eol=lf
+
+# Source, config, docs, notebooks, and data text files
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.ipynb text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.csv text eol=lf
+*.toml text eol=lf
+
+# Binary media and image files
+*.mp4 binary
+*.mkv binary
+*.mov binary
+*.avi binary
+*.webm binary
+*.wav binary
+*.mp3 binary
+*.m4a binary
+*.flac binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.pdf binary
+*.parquet binary
+*.zip binary

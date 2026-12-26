@@ -1,0 +1,59 @@
+schema_version: "1.0"
+status: "pre_registered"
+reference_doc: "docs/DIRECTION.md"
+
+clip_spec:
+  muted: true
+  hud_masked: true
+  pre_strike_sec: 4.0
+  post_settle_sec: 2.0
+  max_post_strike_sec: 8.0
+  duplicate_rate_min: 0.15
+  duplicate_rate_max: 0.20
+
+categories:
+  "1":
+    code: "unforced_pot_miss"
+    label: "Unforced Pot Miss"
+    requires_difficulty: true
+    criteria: "Clear attacking line to a pocket, attacking pace, no obvious tactical cover; ball misses or jaws out."
+    difficulties:
+      q: "routine"
+      w: "medium"
+      e: "tough"
+  "2":
+    code: "intentional_safety"
+    label: "Intentional Safety / Containing"
+    requires_difficulty: false
+    criteria: "Defensive speed/angle (rolling up, tapping safe to cushion, tying up balls, parking cue ball long) with no realistic pot."
+  "3":
+    code: "intentional_snooker"
+    label: "Intentional Snooker / Hook"
+    requires_difficulty: false
+    criteria: "Deliberate attempt to hide the cue ball behind blocking balls to deny a direct line."
+  "4":
+    code: "two_way_shot"
+    label: "Two-Way Shot"
+    requires_difficulty: false
+    criteria: "Controlled pocket-speed pot attempt designed so a miss leaves the cue or object ball safe."
+  "5":
+    code: "forced_escape_unclassifiable"
+    label: "Forced / Escape / Unclassifiable"
+    requires_difficulty: false
+    criteria: "Snooker escapes, forced kicks/banks, deliberate cluster breakups with no pot on, or camera-obscured strokes."
+
+edge_case_rules:
+  - "If the shooter attempts a genuine pot at attacking pace and misses with no clear defensive insurance, classify as 1 (unforced_pot_miss) and assign difficulty q/w/e."
+  - "If the cue ball is hooked or no legal direct pot exists, classify escapes and forced kicks/banks as 5 (forced_escape_unclassifiable)."
+  - "If camera angle, player occlusion, or replay cut hides the cue strike or object-ball path such that intent cannot be determined, classify as 5 (forced_escape_unclassifiable)."
+  - "If a pocket-speed pot attempt clearly includes a planned safety leave on a miss, classify as 4 (two_way_shot) rather than 1."
+  - "If the shooter deliberately plays safe without a realistic pot on, classify as 2 (intentional_safety), or 3 (intentional_snooker) when specifically attempting to hide the cue ball behind blocking balls."
+
+blinded_csv_columns:
+  - "clip_id"
+  - "category_key"
+  - "category_code"
+  - "difficulty_code"
+  - "notes"
+  - "reviewed_at_utc"
+  - "playback_count"

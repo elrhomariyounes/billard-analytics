@@ -1,0 +1,144 @@
+schema_version: "1.0"
+repo_url: "https://github.com/elrhomariyounes/billard-analytics.git"
+repo_branch: "main"
+drive_cache_root: "/content/drive/MyDrive/billard-analytics-cache"
+
+ruleset_defaults:
+  ruleset_name: "International 8-Ball Rules"
+  golden_break_wins_frame: false
+  eight_ball_on_break_rule: "respot_and_continue_if_legal"
+  three_point_legal_break: true
+  min_break_points: 3
+  illegal_break_outcome: "illegal_3pt_rerack"
+  ball_in_hand_anywhere_on_foul: true
+  combination_shots_legal: true
+
+milestone_1_slices:
+  - slice_id: "m1_uk_masters"
+    match_id: "uk_up_masters_2026_final"
+    youtube_id: "vMYuTdOv0T4"
+    start: "00:05:00"
+    end: "00:20:00"
+    start_sec: 300
+    end_sec: 1200
+  - slice_id: "m1_ma_weq3"
+    match_id: "ma_weq3_final"
+    youtube_id: "FhgQ-HzvYRE"
+    start: "10:49:53"
+    end: "11:04:53"
+    start_sec: 38993
+    end_sec: 39893
+
+matches:
+  uk_up_masters_2026_final:
+    cohort: "europe_uk"
+    event: "Ultimate Pool Masters 2026"
+    stage: "Final"
+    players:
+      - "Callum Singleton"
+      - "Declan Brennan"
+    youtube_id: "vMYuTdOv0T4"
+    youtube_url: "https://www.youtube.com/watch?v=vMYuTdOv0T4"
+    window:
+      mode: "full_video_trim_after_probe"
+      start: null
+      end: null
+      start_sec: null
+      end_sec: null
+      duration_sec: null
+    break_format: "alternating"
+    shot_clock_status: "enforced_verify_exact_regime"
+    shot_clock_regime: "uk_shot_clock_verify_exact"
+    golden_break_wins_frame: false
+    three_point_legal_break: true
+    roi:
+      table_corners_px: null
+      canonical_size: [640, 320]
+      cloth_hsv_range: null
+      hud_masks_px: []
+      hud_visit_rois_px: []
+
+  uk_up_series_gf_wr1:
+    cohort: "europe_uk"
+    event: "UP Series Grand Final"
+    stage: "Winner Round 1"
+    notes: "Kept for pilot: #1 vs. #3 ranked players"
+    players:
+      - "Tom Cousins"
+      - "Rob Dagnall"
+    youtube_id: "sMNNHc_DKoY"
+    youtube_url: "https://www.youtube.com/watch?v=sMNNHc_DKoY"
+    window:
+      mode: "full_video_trim_after_probe"
+      start: null
+      end: null
+      start_sec: null
+      end_sec: null
+      duration_sec: null
+    break_format: "alternating"
+    shot_clock_status: "enforced_verify_exact_regime"
+    shot_clock_regime: "uk_shot_clock_verify_exact"
+    golden_break_wins_frame: false
+    three_point_legal_break: true
+    roi:
+      table_corners_px: null
+      canonical_size: [640, 320]
+      cloth_hsv_range: null
+      hud_masks_px: []
+      hud_visit_rois_px: []
+
+  ma_weq3_final:
+    cohort: "morocco"
+    event: "World Eightball Qualifier 3"
+    stage: "Final"
+    players:
+      - "Abderrahim Bendouro"
+      - "Soulaiman Ouzzaouit"
+    youtube_id: "FhgQ-HzvYRE"
+    youtube_url: "https://www.youtube.com/watch?v=FhgQ-HzvYRE"
+    window:
+      mode: "section"
+      start: "10:49:53"
+      end: "11:53:12"
+      start_sec: 38993
+      end_sec: 42792
+      duration_sec: 3799
+    break_format: "unconfirmed"
+    shot_clock_status: "unconfirmed"
+    shot_clock_regime: "unconfirmed"
+    golden_break_wins_frame: false
+    three_point_legal_break: true
+    roi:
+      table_corners_px: null
+      canonical_size: [640, 320]
+      cloth_hsv_range: null
+      hud_masks_px: []
+      hud_visit_rois_px: []
+
+  ma_weq4_masters_final:
+    cohort: "morocco"
+    event: "World Eightball Qualifier 4 Masters"
+    stage: "Final"
+    players:
+      - "Abderrahman Ech-chorfy"
+      - "Khalil RJ"
+    youtube_id: "k2atv5vC0Rc"
+    youtube_url: "https://www.youtube.com/watch?v=k2atv5vC0Rc"
+    window:
+      mode: "section"
+      start: "04:42:12"
+      end: "06:18:41"
+      start_sec: 16932
+      end_sec: 22721
+      duration_sec: 5789
+    break_format: "unconfirmed"
+    shot_clock_status: "unconfirmed"
+    shot_clock_regime: "unconfirmed"
+    golden_break_wins_frame: false
+    three_point_legal_break: true
+    roi:
+      table_corners_px: null
+      canonical_size: [640, 320]
+      cloth_hsv_range: null
+      hud_masks_px: []
+      hud_visit_rois_px: []
