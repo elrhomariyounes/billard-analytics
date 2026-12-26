@@ -52,11 +52,25 @@ matches:
     golden_break_wins_frame: false
     three_point_legal_break: true
     roi:
-      table_corners_px: null
+      table_corners_px:
+        - [458, 180]
+        - [804, 180]
+        - [936, 516]
+        - [342, 516]
       canonical_size: [640, 320]
-      cloth_hsv_range: null
-      hud_masks_px: []
-      hud_visit_rois_px: []
+      cloth_hsv_range:
+        h_low: 80
+        h_high: 100
+        s_low: 208
+        s_high: 255
+        v_low: 79
+        v_high: 204
+        h_mode: 90
+        wraps_hue: false
+      hud_masks_px:
+        - {name: "scorebug", x: 60, y: 598, w: 1160, h: 78}
+      hud_visit_rois_px:
+        - {name: "score_and_turn", x: 530, y: 602, w: 240, h: 50}
 
   uk_up_series_gf_wr1:
     cohort: "europe_uk"
@@ -106,14 +120,29 @@ matches:
     break_format: "unconfirmed"
     shot_clock_status: "unconfirmed"
     shot_clock_regime: "unconfirmed"
+    shot_clock_notes: "Live shot clock counter (e.g. 34) is visible on the WEQ 3 broadcast scorebug; exact starting seconds not yet confirmed."
     golden_break_wins_frame: false
     three_point_legal_break: true
     roi:
-      table_corners_px: null
+      table_corners_px:
+        - [302, 116]
+        - [518, 116]
+        - [610, 362]
+        - [246, 362]
       canonical_size: [640, 320]
-      cloth_hsv_range: null
-      hud_masks_px: []
-      hud_visit_rois_px: []
+      cloth_hsv_range:
+        h_low: 83
+        h_high: 103
+        s_low: 220
+        s_high: 255
+        v_low: 151
+        v_high: 245
+        h_mode: 93
+        wraps_hue: false
+      hud_masks_px:
+        - {name: "scorebug", x: 118, y: 402, w: 616, h: 72}
+      hud_visit_rois_px:
+        - {name: "score_and_clock", x: 365, y: 410, w: 120, h: 32}
 
   ma_weq4_masters_final:
     cohort: "morocco"
