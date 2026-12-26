@@ -42,6 +42,13 @@ categories:
     requires_difficulty: false
     criteria: "Snooker escapes, forced kicks/banks, deliberate cluster breakups with no pot on, or camera-obscured strokes."
 
+exclusion_categories:
+  "0":
+    code: "not_turn_ending_pot"
+    label: "Not Turn-Ending / Pot (Exclude)"
+    requires_difficulty: false
+    criteria: "Optional triage exclusion when a candidate clip shows a successful pot or a shot that did not end the player's visit."
+
 edge_case_rules:
   - "If the shooter attempts a genuine pot at attacking pace and misses with no clear defensive insurance, classify as 1 (unforced_pot_miss) and assign difficulty q/w/e."
   - "If the cue ball is hooked or no legal direct pot exists, classify escapes and forced kicks/banks as 5 (forced_escape_unclassifiable)."

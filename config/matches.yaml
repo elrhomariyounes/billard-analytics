@@ -70,7 +70,10 @@ matches:
       hud_masks_px:
         - {name: "scorebug", x: 60, y: 598, w: 1160, h: 78}
       hud_visit_rois_px:
-        - {name: "score_and_turn", x: 530, y: 602, w: 240, h: 50}
+        - {name: "turn_left", x: 516, y: 612, w: 22, h: 28}
+        - {name: "turn_right", x: 744, y: 612, w: 22, h: 28}
+        - {name: "score_left", x: 540, y: 604, w: 32, h: 42}
+        - {name: "score_right", x: 706, y: 604, w: 32, h: 42}
       scorebug_rois_px:
         score_left: {x: 540, y: 604, w: 32, h: 42}
         score_right: {x: 706, y: 604, w: 32, h: 42}
@@ -147,7 +150,8 @@ matches:
       hud_masks_px:
         - {name: "scorebug", x: 118, y: 402, w: 616, h: 72}
       hud_visit_rois_px:
-        - {name: "score_and_clock", x: 365, y: 410, w: 120, h: 32}
+        - {name: "score_left", x: 368, y: 412, w: 28, h: 28}
+        - {name: "score_right", x: 458, y: 412, w: 28, h: 28}
       scorebug_rois_px:
         score_left: {x: 368, y: 412, w: 28, h: 28}
         score_right: {x: 458, y: 412, w: 28, h: 28}

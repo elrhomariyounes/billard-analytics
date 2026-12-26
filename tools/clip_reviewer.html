@@ -569,6 +569,45 @@
       line-height: 1.35;
     }
 
+    .cat-btn.triage-exclude {
+      margin-top: 4px;
+      background: transparent;
+      border: 1px dashed var(--border-strong);
+      opacity: 0.9;
+    }
+
+    .cat-btn.triage-exclude:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-style: solid;
+      opacity: 1;
+    }
+
+    .cat-btn.triage-exclude.selected {
+      background: rgba(110, 125, 145, 0.2);
+      border: 1px solid #8b949e;
+      opacity: 1;
+    }
+
+    .triage-divider {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+
+    .triage-divider::before,
+    .triage-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
     /* Difficulty prompt */
     .difficulty-box {
       display: none;
@@ -740,6 +779,7 @@
     .queue-tag.k3 { background: rgba(163, 113, 247, 0.2); color: #d2a8ff; }
     .queue-tag.k4 { background: rgba(227, 160, 8, 0.2); color: #f6c453; }
     .queue-tag.k5 { background: rgba(139, 148, 158, 0.25); color: #c9d1d9; }
+    .queue-tag.k0 { background: rgba(110, 125, 145, 0.16); color: #93a1b3; border: 1px dashed rgba(139, 148, 158, 0.45); }
 
     /* Toast */
     .toast {
@@ -877,6 +917,7 @@
         <span class="shortcut-item"><kbd>&larr;</kbd><kbd>&rarr;</kbd> / <kbd>p</kbd><kbd>n</kbd> Prev/Next</span>
         <span class="shortcut-item"><kbd>u</kbd> Next unlabeled</span>
         <span class="shortcut-item"><kbd>1</kbd>–<kbd>5</kbd> Tag</span>
+        <span class="shortcut-item"><kbd>0</kbd> Exclude pot</span>
         <span class="shortcut-item"><kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> Miss difficulty</span>
         <span class="shortcut-item"><kbd>Esc</kbd> Cancel / blur note</span>
       </div>
@@ -951,6 +992,16 @@
               <span class="cat-desc">Snooker escapes, forced kicks/banks, cluster breakups with no pot on, or camera-obscured strokes.</span>
             </span>
           </button>
+
+          <div class="triage-divider">Triage Exclusion</div>
+
+          <button type="button" class="cat-btn triage-exclude" data-key="0" disabled>
+            <kbd class="cat-key">0</kbd>
+            <span class="cat-text">
+              <span class="cat-label">Not Turn-Ending / Pot (Exclude)</span>
+              <span class="cat-desc">Auto-proposed clip is a straightforward pot mid-runout; exclude from tactical counts without using Category 5.</span>
+            </span>
+          </button>
         </div>
 
         <div class="notes-wrap">
@@ -991,7 +1042,8 @@
         { key: "2", code: "intentional_safety", label: "Intentional Safety / Containing", requiresDifficulty: false },
         { key: "3", code: "intentional_snooker", label: "Intentional Snooker / Hook", requiresDifficulty: false },
         { key: "4", code: "two_way_shot", label: "Two-Way Shot", requiresDifficulty: false },
-        { key: "5", code: "forced_escape_unclassifiable", label: "Forced / Escape / Unclassifiable", requiresDifficulty: false }
+        { key: "5", code: "forced_escape_unclassifiable", label: "Forced / Escape / Unclassifiable", requiresDifficulty: false },
+        { key: "0", code: "not_turn_ending_pot", label: "Not Turn-Ending / Pot (Exclude)", requiresDifficulty: false }
       ];
 
       const RUBRIC_BY_KEY = Object.create(null);
@@ -1646,7 +1698,9 @@
             tagSpan.textContent =
               rec.category_key === "1"
                 ? `1:${rec.difficulty_code[0].toUpperCase()}`
-                : `K${rec.category_key}`;
+                : rec.category_key === "0"
+                  ? "EX"
+                  : `K${rec.category_key}`;
           } else {
             tagSpan.className = "queue-tag none";
             tagSpan.textContent = item.missing ? "missing" : "—";

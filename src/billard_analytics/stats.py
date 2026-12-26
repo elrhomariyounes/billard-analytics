@@ -38,6 +38,8 @@ RUBRIC_CATEGORY_CODES: tuple[str, ...] = (
     "forced_escape_unclassifiable",
 )
 
+EXCLUSION_CATEGORY_CODES: tuple[str, ...] = ("not_turn_ending_pot",)
+
 MISS_DIFFICULTY_CODES: tuple[str, ...] = ("routine", "medium", "tough")
 
 EVIDENCE_LEDGER_COLUMNS: tuple[str, ...] = (
@@ -1357,9 +1359,13 @@ def summarize_intent_metrics(
 ) -> pd.DataFrame:
     """Summarize adjudicated turn-ending shot intent metrics.
 
-    Automatically deduplicates ``is_duplicate == True`` rows if present. Supports
-    both regional cohort summaries (``group_cols=("cohort",)``) and per-player
-    breakdowns (``group_cols=("cohort", "player")``).
+    Automatically deduplicates ``is_duplicate == True`` rows if present and
+    excludes triage key ``"0"`` (``category_code == "not_turn_ending_pot"``)
+    from ``n_adjudicated_clips``, tactical rates, and unforced-miss
+    denominators while reporting ``excluded_not_turn_end_count`` for audit
+    transparency. Supports both regional cohort summaries
+    (``group_cols=("cohort",)``) and per-player breakdowns
+    (``group_cols=("cohort", "player")``).
     """
     gcols = _normalize_group_cols(group_cols)
     df = adjudicated_df.copy()
@@ -1369,6 +1375,7 @@ def summarize_intent_metrics(
 
     out_cols = list(gcols) + [
         "n_adjudicated_clips",
+        "excluded_not_turn_end_count",
         "n_unforced_pot_miss",
         "n_intentional_safety",
         "n_intentional_snooker",
@@ -1420,15 +1427,19 @@ def summarize_intent_metrics(
     rows: list[dict[str, Any]] = []
 
     for key_map, sub in group_frames:
-        n_adj = int(len(sub))
-        cats = sub["category_code"]
+        excluded_mask = sub["category_code"].isin(EXCLUSION_CATEGORY_CODES)
+        n_excluded_not_turn_end = int(excluded_mask.sum())
+        valid_sub = sub.loc[~excluded_mask]
+
+        n_adj = int(len(valid_sub))
+        cats = valid_sub["category_code"]
         n_miss = int((cats == "unforced_pot_miss").sum())
         n_safe = int((cats == "intentional_safety").sum())
         n_snook = int((cats == "intentional_snooker").sum())
         n_twoway = int((cats == "two_way_shot").sum())
         n_forced = int((cats == "forced_escape_unclassifiable").sum())
 
-        miss_sub = sub.loc[cats == "unforced_pot_miss"]
+        miss_sub = valid_sub.loc[cats == "unforced_pot_miss"]
         n_routine = int((miss_sub["difficulty_code"] == "routine").sum())
         n_medium = int((miss_sub["difficulty_code"] == "medium").sum())
         n_tough = int((miss_sub["difficulty_code"] == "tough").sum())
@@ -1475,6 +1486,7 @@ def summarize_intent_metrics(
         row.update(
             {
                 "n_adjudicated_clips": n_adj,
+                "excluded_not_turn_end_count": n_excluded_not_turn_end,
                 "n_unforced_pot_miss": n_miss,
                 "n_intentional_safety": n_safe,
                 "n_intentional_snooker": n_snook,
