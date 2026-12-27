@@ -121,11 +121,33 @@ matches:
     golden_break_wins_frame: false
     three_point_legal_break: true
     roi:
-      table_corners_px: null
+      table_corners_px:
+        - [482, 206]
+        - [776, 206]
+        - [864, 516]
+        - [402, 516]
       canonical_size: [640, 320]
-      cloth_hsv_range: null
-      hud_masks_px: []
-      hud_visit_rois_px: []
+      cloth_hsv_range:
+        h_low: 80
+        h_high: 100
+        s_low: 208
+        s_high: 255
+        v_low: 79
+        v_high: 204
+        h_mode: 90
+        wraps_hue: false
+      hud_masks_px:
+        - {name: "scorebug", x: 62, y: 574, w: 1156, h: 84}
+      hud_visit_rois_px:
+        - {name: "turn_left", x: 512, y: 584, w: 22, h: 30}
+        - {name: "turn_right", x: 744, y: 584, w: 22, h: 30}
+        - {name: "score_left", x: 538, y: 580, w: 34, h: 42}
+        - {name: "score_right", x: 704, y: 580, w: 34, h: 42}
+      scorebug_rois_px:
+        score_left: {x: 538, y: 580, w: 34, h: 42}
+        score_right: {x: 704, y: 580, w: 34, h: 42}
+        turn_left: {x: 512, y: 584, w: 22, h: 30}
+        turn_right: {x: 744, y: 584, w: 22, h: 30}
 
   ma_weq3_final:
     cohort: "morocco"
