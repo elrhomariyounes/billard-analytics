@@ -643,6 +643,7 @@ def normalize_to_cfr(
     trim_start_offset_sec: float = 0.0,
     trim_duration_sec: float | None = None,
     source_window_start_sec: float = 0.0,
+    target_resolution: tuple[int, int] | None = None,
     crf: int = 20,
     preset: str = "veryfast",
     ffmpeg_bin: str = "ffmpeg",
@@ -658,6 +659,28 @@ def normalize_to_cfr(
     if trim_duration_sec is not None and trim_duration_sec <= 0.0:
         raise ValueError(f"trim_duration_sec must be positive, got {trim_duration_sec}")
 
+    scale_args: list[str] = []
+    if target_resolution is not None:
+        if len(target_resolution) != 2:
+            raise ValueError(
+                f"target_resolution must be a (width, height) tuple, got {target_resolution!r}"
+            )
+        w, h = target_resolution
+        if (
+            isinstance(w, bool)
+            or isinstance(h, bool)
+            or not isinstance(w, int)
+            or not isinstance(h, int)
+            or w <= 0
+            or h <= 0
+            or w % 2 != 0
+            or h % 2 != 0
+        ):
+            raise ValueError(
+                f"target_resolution dimensions must be positive even integers for yuv420p, got {target_resolution!r}"
+            )
+        scale_args = ["-vf", f"scale={w}:{h}"]
+
     in_path = Path(input_path)
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -672,6 +695,7 @@ def normalize_to_cfr(
     if trim_duration_sec is not None:
         cmd.extend(["-t", f"{float(trim_duration_sec):.6f}"])
 
+    cmd.extend(scale_args)
     cmd.extend(
         [
             "-fps_mode",
@@ -870,6 +894,7 @@ def ingest_slice(
     end_sec: float | int | str | None = None,
     pad_sec: float = 15.0,
     target_fps: float = 25.0,
+    target_resolution: tuple[int, int] | None = None,
     max_height: int = 720,
     max_fps: int = 30,
     crf: int = 20,
@@ -985,6 +1010,7 @@ def ingest_slice(
         trim_start_offset_sec=trim_start_offset_sec,
         trim_duration_sec=trim_duration_sec,
         source_window_start_sec=padded_start,
+        target_resolution=target_resolution,
         crf=crf,
         preset=preset,
         ffmpeg_bin=ffmpeg_bin,
