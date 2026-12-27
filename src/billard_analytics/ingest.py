@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from typing import Any
@@ -26,6 +27,8 @@ _RATE_LIMIT_PATTERNS = (
     r"sign in to confirm",
     r"not a bot",
     r"http error 429",
+    r"http error 403",
+    r"403: forbidden",
     r"too many requests",
     r"rate[- ]?limit",
     r"captcha",
@@ -76,6 +79,13 @@ def _utc_now_iso() -> str:
 
 def _is_rate_limit_error(stderr: str) -> bool:
     return bool(stderr and _RATE_LIMIT_RE.search(stderr))
+
+
+def _detect_js_runtime_args() -> list[str]:
+    """Use Node.js for yt-dlp if Deno is absent (Colab ships /usr/bin/node)."""
+    if shutil.which("deno") is None and shutil.which("node") is not None:
+        return ["--js-runtimes", "node"]
+    return []
 
 
 def _normalize_youtube_id(youtube_id_or_url: str) -> str:
@@ -409,7 +419,7 @@ def probe_youtube_metadata(
         else f"https://www.youtube.com/watch?v={yt_id}"
     )
 
-    cmd = [yt_dlp_bin, "--skip-download", "-J", url]
+    cmd = [yt_dlp_bin, *_detect_js_runtime_args(), "--skip-download", "-J", url]
     proc = _run_subprocess(cmd, timeout_sec=timeout_sec)
 
     if proc.returncode != 0:
@@ -482,6 +492,7 @@ def download_padded_section(
 
     cmd = [
         yt_dlp_bin,
+        *_detect_js_runtime_args(),
         "--no-playlist",
         "-f",
         fmt,
