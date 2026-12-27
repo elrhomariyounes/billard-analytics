@@ -192,13 +192,33 @@ matches:
       end_sec: 22721
       duration_sec: 5789
     break_format: "unconfirmed"
-    shot_clock_status: "unconfirmed"
-    shot_clock_regime: "unconfirmed"
+    shot_clock_status: "verified_45s_from_footage"
+    shot_clock_regime: "morocco_weq_45s"
+    shot_clock_notes: "Visually verified 45s shot clock on broadcast scorebug at t=15s and t=30s (0 | 45 | 0, FIRST TO 8). Will also confirm via OCR in Notebook 02. Break format remains unconfirmed."
     golden_break_wins_frame: false
     three_point_legal_break: true
     roi:
-      table_corners_px: null
+      table_corners_px:
+        - [302, 114]
+        - [518, 114]
+        - [610, 362]
+        - [246, 362]
       canonical_size: [640, 320]
-      cloth_hsv_range: null
-      hud_masks_px: []
-      hud_visit_rois_px: []
+      cloth_hsv_range:
+        h_low: 83
+        h_high: 103
+        s_low: 220
+        s_high: 255
+        v_low: 151
+        v_high: 245
+        h_mode: 93
+        wraps_hue: false
+      hud_masks_px:
+        - {name: "scorebug", x: 118, y: 402, w: 616, h: 72}
+      hud_visit_rois_px:
+        - {name: "score_left", x: 368, y: 412, w: 28, h: 28}
+        - {name: "score_right", x: 458, y: 412, w: 28, h: 28}
+      scorebug_rois_px:
+        score_left: {x: 368, y: 412, w: 28, h: 28}
+        score_right: {x: 458, y: 412, w: 28, h: 28}
+        shot_clock: {x: 404, y: 412, w: 46, h: 28}
