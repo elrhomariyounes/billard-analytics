@@ -1264,6 +1264,7 @@ class ShotDetectorConfig:
     post_transition_cooldown_sec: float = 0.60
     min_static_ball_disp_px: float = 350.0
     min_static_ball_disp_hard_px: float = 180.0
+    post_cut_return_max_sec: float = 12.0
 
 
 def extract_still_intervals(
@@ -1818,10 +1819,11 @@ def _apply_static_ball_displacement_gate(
         unpacked = np.unpackbits(packed_slice, axis=1)
         return (np.sum(unpacked, axis=0) * 2) >= unpacked.shape[0]
 
+    rows = shots_df.to_dict(orient="records")
     kept_rows: list[dict[str, Any]] = []
     carried_t_rest: Any = None
     carried_censored: bool = False
-    for row in shots_df.to_dict(orient="records"):
+    for idx, row in enumerate(rows):
         t_vis = float(row["t_visual_onset"])
         t_settle = float(row["t_settle"])
         t_rest = row.get("t_rest")
@@ -1845,6 +1847,17 @@ def _apply_static_ball_displacement_gate(
             pre_mask = _majority_mask(t_vis - win, t_vis, inclusive_right=False)
 
         post_mask = _majority_mask(t_settle, t_settle + win, inclusive_right=True)
+        if post_mask is None and float(cfg.post_cut_return_max_sec) > 0.0:
+            upper_bound = t_settle + float(cfg.post_cut_return_max_sec)
+            if idx + 1 < len(rows):
+                next_t_vis = float(rows[idx + 1]["t_visual_onset"])
+                upper_bound = min(upper_bound, next_t_vis - 0.35)
+            if upper_bound > t_settle:
+                i_ret = int(np.searchsorted(mask_times, t_settle, side="right"))
+                if i_ret < mask_times.size and float(mask_times[i_ret]) <= upper_bound:
+                    t_ret = float(mask_times[i_ret])
+                    ret_end = min(t_ret + 0.60, upper_bound)
+                    post_mask = _majority_mask(t_ret, ret_end, inclusive_right=True)
 
         if pre_mask is not None and post_mask is not None:
             disp_px = float(np.count_nonzero(pre_mask ^ post_mask) * float(scale_px))

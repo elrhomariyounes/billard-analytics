@@ -483,18 +483,29 @@ def _ocr_digit_roi(
     return None
 
 
-def _smooth_int_series(values: list[int | None], window: int = 5) -> list[int | None]:
-    """Apply centered rolling median smoothing over non-null integers."""
+def _smooth_int_series(
+    values: list[int | None],
+    window: int = 5,
+    min_periods: int = 2,
+) -> list[int | None]:
+    """Apply centered rolling median smoothing over non-null integers.
+
+    Returns ``None`` at positions where fewer than ``min_periods`` non-null
+    observations exist inside the window (or where the raw sample is ``None``).
+    """
     if not values:
         return []
     half = max(0, window // 2)
     smoothed: list[int | None] = []
     n = len(values)
     for i in range(n):
+        if values[i] is None:
+            smoothed.append(None)
+            continue
         lo = max(0, i - half)
         hi = min(n, i + half + 1)
         valid = [v for v in values[lo:hi] if v is not None]
-        if valid:
+        if len(valid) >= min_periods:
             smoothed.append(int(round(float(np.median(valid)))))
         else:
             smoothed.append(None)
@@ -649,8 +660,51 @@ def extract_scorebug_telemetry(
     if not t_secs:
         return pd.DataFrame(columns=list(SCOREBUG_TELEMETRY_COLUMNS))
 
-    smooth_left = _smooth_int_series(raw_left, window=5)
-    smooth_right = _smooth_int_series(raw_right, window=5)
+    smooth_left = _smooth_int_series(raw_left, window=5, min_periods=2)
+    smooth_right = _smooth_int_series(raw_right, window=5, min_periods=2)
+
+    # Forward-fill monotonic scores across None camera-cut gaps, committing a
+    # new score (+1 on exactly one player) only after >= 2 consecutive non-null
+    # observations agree.
+    n_samples = len(t_secs)
+    ff_left: list[int | None] = [None] * n_samples
+    ff_right: list[int | None] = [None] * n_samples
+    score_changed: list[bool] = [False] * n_samples
+
+    stable_sl: int | None = None
+    stable_sr: int | None = None
+    cand_pair: tuple[int, int] | None = None
+    cand_count = 0
+    cand_first_idx = 0
+
+    for i, (sl, sr) in enumerate(zip(smooth_left, smooth_right)):
+        if sl is not None and sr is not None:
+            pair = (int(sl), int(sr))
+            if pair == cand_pair:
+                cand_count += 1
+            else:
+                cand_pair = pair
+                cand_count = 1
+                cand_first_idx = i
+
+            if stable_sl is None or stable_sr is None:
+                if cand_count >= 2:
+                    stable_sl, stable_sr = pair
+                    for j in range(cand_first_idx, i + 1):
+                        ff_left[j] = stable_sl
+                        ff_right[j] = stable_sr
+            elif pair != (stable_sl, stable_sr) and cand_count >= 2:
+                left_plus_one = (pair[0] == stable_sl + 1) and (pair[1] == stable_sr)
+                right_plus_one = (pair[1] == stable_sr + 1) and (pair[0] == stable_sl)
+                if left_plus_one or right_plus_one:
+                    score_changed[cand_first_idx] = True
+                    stable_sl, stable_sr = pair
+                    for j in range(cand_first_idx, i + 1):
+                        ff_left[j] = stable_sl
+                        ff_right[j] = stable_sr
+
+        ff_left[i] = stable_sl
+        ff_right[i] = stable_sr
 
     # 3-sample temporal smoothing on active_player_idx (only flip when >=2 of 3 valid agree).
     smooth_active: list[int | None] = []
@@ -674,21 +728,11 @@ def extract_scorebug_telemetry(
         else:
             smooth_active.append(committed_active)
 
-    score_changed: list[bool] = []
     turn_changed: list[bool] = []
-    prev_total: int | None = None
     prev_active: int | None = None
     prev_clock: int | None = None
 
-    for sl, sr, ap, sc in zip(smooth_left, smooth_right, smooth_active, shot_clocks):
-        sc_flag = False
-        if sl is not None and sr is not None:
-            total = sl + sr
-            if prev_total is not None and (total - prev_total) == 1:
-                sc_flag = True
-            prev_total = total
-        score_changed.append(sc_flag)
-
+    for ap, sc in zip(smooth_active, shot_clocks):
         tc_flag = False
         if ap is not None:
             if prev_active is not None and ap != prev_active:
@@ -703,8 +747,8 @@ def extract_scorebug_telemetry(
     return pd.DataFrame(
         {
             "t_sec": t_secs,
-            "score_left": smooth_left,
-            "score_right": smooth_right,
+            "score_left": ff_left,
+            "score_right": ff_right,
             "active_player_idx": smooth_active,
             "shot_clock_val": shot_clocks,
             "score_changed": score_changed,
@@ -1197,11 +1241,30 @@ def auto_populate_skeletons(
             ["rack_number", "break_t_sec"], kind="mergesort"
         ).reset_index(drop=True)
         num_racks = len(racks_out)
-        score_change_indices = (
-            sb.index[sb["score_changed"].map(_as_bool_or_none).eq(True)].tolist()
-            if has_score_changes
-            else []
-        )
+        score_events: list[tuple[int, float, int]] = []
+        if has_score_changes:
+            sc_indices = sb.index[sb["score_changed"].map(_as_bool_or_none).eq(True)].tolist()
+            for sc_idx in sc_indices:
+                t_score = float(sb.at[sc_idx, "t_sec"])
+                sl_cur = sb.at[sc_idx, "score_left"]
+                sr_cur = sb.at[sc_idx, "score_right"]
+                if pd.isna(sl_cur) or pd.isna(sr_cur):
+                    continue
+                prev_rows = sb.iloc[:sc_idx]
+                prev_valid = prev_rows[
+                    prev_rows["score_left"].notna() & prev_rows["score_right"].notna()
+                ]
+                if prev_valid.empty:
+                    continue
+                prev_last = prev_valid.iloc[-1]
+                left_inc = (int(sl_cur) - int(prev_last["score_left"])) >= 1
+                right_inc = (int(sr_cur) - int(prev_last["score_right"])) >= 1
+                if left_inc and not right_inc:
+                    score_events.append((sc_idx, t_score, 0))
+                elif right_inc and not left_inc:
+                    score_events.append((sc_idx, t_score, 1))
+
+        used_sc_indices: set[int] = set()
 
         for r_pos in range(num_racks):
             rrow = racks_out.iloc[r_pos]
@@ -1219,6 +1282,17 @@ def auto_populate_skeletons(
                 )
                 if not visits_out.empty
                 else pd.DataFrame(columns=VISIT_SKELETON_COLUMNS)
+            )
+
+            rack_end_vals = (
+                pd.to_numeric(rack_visits["end_t_sec"], errors="coerce").dropna()
+                if not rack_visits.empty and "end_t_sec" in rack_visits.columns
+                else pd.Series(dtype=float)
+            )
+            rack_end = (
+                float(rack_end_vals.max())
+                if not rack_end_vals.empty
+                else (next_rack_start if np.isfinite(next_rack_start) else rack_start)
             )
 
             breaker = ""
@@ -1240,75 +1314,72 @@ def auto_populate_skeletons(
                     racks_out.at[r_pos, "notes"], "auto_scorebug_inferred"
                 )
 
-            if score_change_indices:
-                rack_end_bound = (
-                    next_rack_start + 15.0 if np.isfinite(next_rack_start) else float("inf")
-                )
-                matching_sc = [
-                    si
-                    for si in score_change_indices
-                    if rack_start <= float(sb.at[si, "t_sec"]) <= rack_end_bound
+            if score_events:
+                upper_bound = max(rack_end, next_rack_start if np.isfinite(next_rack_start) else rack_end) + 45.0
+                if np.isfinite(next_rack_start):
+                    upper_bound = min(upper_bound, next_rack_start + 45.0)
+                candidates = [
+                    ev
+                    for ev in score_events
+                    if ev[0] not in used_sc_indices and rack_start <= ev[1] <= upper_bound
                 ]
-                if matching_sc:
-                    sc_idx = matching_sc[0]
-                    winner = ""
-                    if sc_idx > 0:
-                        sl_cur = sb.at[sc_idx, "score_left"]
-                        sl_prev = sb.at[sc_idx - 1, "score_left"]
-                        sr_cur = sb.at[sc_idx, "score_right"]
-                        sr_prev = sb.at[sc_idx - 1, "score_right"]
-                        left_inc = (
-                            pd.notna(sl_cur)
-                            and pd.notna(sl_prev)
-                            and (int(sl_cur) - int(sl_prev)) >= 1
-                        )
-                        right_inc = (
-                            pd.notna(sr_cur)
-                            and pd.notna(sr_prev)
-                            and (int(sr_cur) - int(sr_prev)) >= 1
-                        )
-                        if left_inc and not right_inc:
-                            winner = player_names[0]
-                        elif right_inc and not left_inc:
-                            winner = player_names[1]
+                if candidates:
+                    # Prefer event at/after rack end and closest to rack_end.
+                    chosen = min(
+                        candidates,
+                        key=lambda ev: (0 if ev[1] >= rack_end - 5.0 else 1, abs(ev[1] - rack_end)),
+                    )
+                    used_sc_indices.add(chosen[0])
+                    winner = player_names[chosen[2]]
 
-                    if winner:
-                        racks_out.at[r_pos, "winner"] = winner
-                        racks_out.at[r_pos, "is_completed_frame"] = True
-                        racks_out.at[r_pos, "is_legal_break"] = True
+                    racks_out.at[r_pos, "winner"] = winner
+                    racks_out.at[r_pos, "is_completed_frame"] = True
+                    racks_out.at[r_pos, "is_legal_break"] = True
 
-                        v1_shots = 0
-                        if not rack_visits.empty and _is_non_empty(rack_visits.iloc[0]["shot_count"]):
-                            v1_shots = int(rack_visits.iloc[0]["shot_count"])
-                        racks_out.at[r_pos, "break_outcome"] = (
-                            "wet_legal" if v1_shots >= 2 else "dry_legal"
+                    v1_shots = 0
+                    if not rack_visits.empty and _is_non_empty(rack_visits.iloc[0]["shot_count"]):
+                        v1_shots = int(rack_visits.iloc[0]["shot_count"])
+                    racks_out.at[r_pos, "break_outcome"] = (
+                        "wet_legal" if v1_shots >= 2 else "dry_legal"
+                    )
+
+                    # If rack has only 1 visit and breaker is empty while winner is known,
+                    # populate breaker and that visit's player.
+                    if not breaker and len(rack_visits) == 1:
+                        breaker = winner
+                        racks_out.at[r_pos, "breaker"] = winner
+                        only_v_idx = rack_visits.index[0]
+                        visits_out.at[only_v_idx, "player"] = winner
+                        visits_out.at[only_v_idx, "verified"] = False
+                        visits_out.at[only_v_idx, "notes"] = _append_note(
+                            visits_out.at[only_v_idx, "notes"], "auto_scorebug_inferred"
                         )
 
-                        if breaker:
-                            is_rad = (winner == breaker) and (len(rack_visits) == 1)
-                            racks_out.at[r_pos, "rack_and_dish"] = bool(is_rad)
+                    if breaker:
+                        is_rad = (winner == breaker) and (len(rack_visits) == 1)
+                        racks_out.at[r_pos, "rack_and_dish"] = bool(is_rad)
 
-                            is_rev = False
-                            if winner != breaker and not rack_visits.empty:
-                                winner_visits = rack_visits[
-                                    rack_visits["player"].astype(str).str.strip() == winner
-                                ]
-                                last_visit_num = int(rack_visits.iloc[-1]["visit_number"])
-                                if (
-                                    len(winner_visits) == 1
-                                    and int(winner_visits.iloc[0]["visit_number"]) == last_visit_num
-                                ):
-                                    is_rev = True
-                            racks_out.at[r_pos, "reverse_dish"] = bool(is_rev)
-                            if is_rev:
-                                racks_out.at[r_pos, "reverse_dish_player"] = winner
-                                racks_out.at[r_pos, "balls_remaining_at_visit_start"] = 7
-                                racks_out.at[r_pos, "had_ball_in_hand"] = False
+                        is_rev = False
+                        if winner != breaker and not rack_visits.empty:
+                            winner_visits = rack_visits[
+                                rack_visits["player"].astype(str).str.strip() == winner
+                            ]
+                            last_visit_num = int(rack_visits.iloc[-1]["visit_number"])
+                            if (
+                                len(winner_visits) == 1
+                                and int(winner_visits.iloc[0]["visit_number"]) == last_visit_num
+                            ):
+                                is_rev = True
+                        racks_out.at[r_pos, "reverse_dish"] = bool(is_rev)
+                        if is_rev:
+                            racks_out.at[r_pos, "reverse_dish_player"] = winner
+                            racks_out.at[r_pos, "balls_remaining_at_visit_start"] = 7
+                            racks_out.at[r_pos, "had_ball_in_hand"] = False
 
-                        racks_out.at[r_pos, "verified"] = False
-                        racks_out.at[r_pos, "notes"] = _append_note(
-                            racks_out.at[r_pos, "notes"], "auto_scorebug_inferred"
-                        )
+                    racks_out.at[r_pos, "verified"] = False
+                    racks_out.at[r_pos, "notes"] = _append_note(
+                        racks_out.at[r_pos, "notes"], "auto_scorebug_inferred"
+                    )
 
     return racks_out[RACK_SKELETON_COLUMNS], visits_out[VISIT_SKELETON_COLUMNS]
 
