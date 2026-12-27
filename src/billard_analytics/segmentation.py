@@ -441,14 +441,31 @@ def _crop_roi(frame: np.ndarray, roi: dict[str, Any]) -> np.ndarray | None:
     return frame[y0:y1, x0:x1]
 
 
-def _prepare_ocr_bin(crop: np.ndarray, cv2_mod: Any) -> np.ndarray:
-    """Convert a small scorebug crop to a 3x-upscaled Otsu binarized image."""
+def _prepare_ocr_bin_with_stats(crop: np.ndarray, cv2_mod: Any) -> tuple[np.ndarray, float]:
+    """Convert a small scorebug crop to a dilated, white-padded Otsu image.
+
+    Returns ``(padded_ocr_bin, unpadded_white_frac)`` where
+    ``unpadded_white_frac`` is computed BEFORE dilation and the 16 px white
+    border so blank-crop filtering is not distorted by padding.
+    """
     gray = cv2_mod.cvtColor(crop, cv2_mod.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
     upscaled = cv2_mod.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2_mod.INTER_CUBIC)
     _, thresh = cv2_mod.threshold(upscaled, 0, 255, cv2_mod.THRESH_BINARY + cv2_mod.THRESH_OTSU)
     if float(np.mean(thresh)) < 127.0:
         thresh = 255 - thresh
-    return thresh
+    white_frac = float(np.count_nonzero(thresh)) / float(thresh.size)
+    kernel = cv2_mod.getStructuringElement(cv2_mod.MORPH_ELLIPSE, (3, 3))
+    thinned = cv2_mod.dilate(thresh, kernel, iterations=1)
+    padded = cv2_mod.copyMakeBorder(
+        thinned, 16, 16, 16, 16, cv2_mod.BORDER_CONSTANT, value=255
+    )
+    return padded, white_frac
+
+
+def _prepare_ocr_bin(crop: np.ndarray, cv2_mod: Any) -> np.ndarray:
+    """Convert a small scorebug crop to a 3x-upscaled, dilated, padded Otsu image."""
+    padded, _ = _prepare_ocr_bin_with_stats(crop, cv2_mod)
+    return padded
 
 
 def _ocr_digit_roi(
@@ -459,22 +476,35 @@ def _ocr_digit_roi(
     max_val: int,
     *,
     ocr_bin: np.ndarray | None = None,
+    white_frac: float | None = None,
 ) -> int | None:
-    """Run lightweight single-line digit OCR on a small scorebug crop."""
+    """Run lightweight digit OCR (``--psm 7`` with ``--psm 8`` fallback)."""
     if pytesseract_mod is None or crop is None or crop.size == 0:
         return None
-    thresh = ocr_bin if ocr_bin is not None else _prepare_ocr_bin(crop, cv2_mod)
-    white_frac = float(np.count_nonzero(thresh)) / float(thresh.size)
-    if white_frac < 0.01 or white_frac > 0.99:
-        return None
-    try:
-        raw = pytesseract_mod.image_to_string(
-            thresh,
-            config="--psm 7 -c tessedit_char_whitelist=0123456789",
+    if ocr_bin is None:
+        thresh, computed_wf = _prepare_ocr_bin_with_stats(crop, cv2_mod)
+        wf = computed_wf if white_frac is None else white_frac
+    else:
+        thresh = ocr_bin
+        wf = (
+            float(np.count_nonzero(thresh)) / float(thresh.size)
+            if white_frac is None
+            else white_frac
         )
-    except Exception:
+    if wf < 0.01 or wf > 0.99:
         return None
-    digits = "".join(ch for ch in str(raw) if ch.isdigit())
+    digits = ""
+    for psm in (7, 8):
+        try:
+            raw = pytesseract_mod.image_to_string(
+                thresh,
+                config=f"--psm {psm} -c tessedit_char_whitelist=0123456789",
+            )
+        except Exception:
+            continue
+        digits = "".join(ch for ch in str(raw) if ch.isdigit())
+        if digits:
+            break
     if not digits:
         return None
     val = int(digits)
@@ -579,8 +609,7 @@ def extract_scorebug_telemetry(
     last_clock_ocr_t = -float("inf")
 
     def _cached_ocr(roi_name: str, crop: np.ndarray, min_val: int, max_val: int) -> int | None:
-        curr_bin = _prepare_ocr_bin(crop, cv2)
-        white_frac = float(np.count_nonzero(curr_bin)) / float(curr_bin.size)
+        curr_bin, white_frac = _prepare_ocr_bin_with_stats(crop, cv2)
         if white_frac < 0.01 or white_frac > 0.99:
             last_ocr_bin[roi_name] = curr_bin
             last_ocr_val[roi_name] = None
@@ -591,7 +620,7 @@ def extract_scorebug_telemetry(
             if delta < 8.0:
                 return last_ocr_val.get(roi_name)
         val = _ocr_digit_roi(
-            crop, cv2, pytesseract, min_val, max_val, ocr_bin=curr_bin
+            crop, cv2, pytesseract, min_val, max_val, ocr_bin=curr_bin, white_frac=white_frac
         )
         last_ocr_bin[roi_name] = curr_bin
         last_ocr_val[roi_name] = val
@@ -762,13 +791,16 @@ def summarize_scorebug_clock(scorebug_df: pd.DataFrame | None) -> dict[str, Any]
     """Summarize observed shot-clock readings to help confirm clock regime.
 
     Returns ``n_clock_reads``, ``min_clock_sec``, ``max_clock_sec``,
-    ``p95_clock_sec``, ``likely_clock_start_sec``, and ``clock_detected``.
+    ``p95_clock_sec``, ``p99_clock_sec``, ``likely_clock_start_sec``, and
+    ``clock_detected``. Uses ``p99_clock_sec`` for snapping when
+    ``n_clock_reads >= 20`` to remain robust against stray OCR glitches.
     """
     empty: dict[str, Any] = {
         "n_clock_reads": 0,
         "min_clock_sec": None,
         "max_clock_sec": None,
         "p95_clock_sec": None,
+        "p99_clock_sec": None,
         "likely_clock_start_sec": None,
         "clock_detected": False,
     }
@@ -785,15 +817,18 @@ def summarize_scorebug_clock(scorebug_df: pd.DataFrame | None) -> dict[str, Any]
     if n_reads == 0:
         return empty
 
-    min_v = float(vals.min())
-    max_v = float(vals.max())
-    p95_v = float(np.percentile(vals.to_numpy(dtype=float), 95))
+    arr = vals.to_numpy(dtype=float)
+    min_v = float(arr.min())
+    max_v = float(arr.max())
+    p95_v = float(np.percentile(arr, 95))
+    p99_v = float(np.percentile(arr, 99))
     standard_clocks = (15, 20, 30, 35, 40, 45, 60)
 
-    likely_start: int | float = max_v
+    snap_ref = p99_v if n_reads >= 20 else max_v
+    likely_start: int | float = snap_ref
     if n_reads >= 5:
-        nearest = min(standard_clocks, key=lambda c: abs(max_v - c))
-        if abs(max_v - nearest) <= 2.0:
+        nearest = min(standard_clocks, key=lambda c: abs(snap_ref - c))
+        if abs(snap_ref - nearest) <= 2.0:
             likely_start = int(nearest)
 
     return {
@@ -801,6 +836,7 @@ def summarize_scorebug_clock(scorebug_df: pd.DataFrame | None) -> dict[str, Any]
         "min_clock_sec": round(min_v, 2),
         "max_clock_sec": round(max_v, 2),
         "p95_clock_sec": round(p95_v, 2),
+        "p99_clock_sec": round(p99_v, 2),
         "likely_clock_start_sec": likely_start,
         "clock_detected": n_reads >= 5,
     }
@@ -873,24 +909,30 @@ def render_scorebug_crops_diagnostic(
 
         gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if crop_bgr.ndim == 3 else crop_bgr
         brightness = round(float(np.mean(gray)), 2)
-        upscaled = cv2.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
-        _, ocr_bin = cv2.threshold(upscaled, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        if float(np.mean(ocr_bin)) < 127.0:
-            ocr_bin = 255 - ocr_bin
+        ocr_bin, white_frac = _prepare_ocr_bin_with_stats(crop_bgr, cv2)
 
         ocr_text = ""
         parsed_val: int | None = None
-        if pytesseract is not None and ("score" in roi_name.lower() or "clock" in roi_name.lower()):
-            try:
-                ocr_text = str(
-                    pytesseract.image_to_string(
-                        ocr_bin,
-                        config="--psm 7 -c tessedit_char_whitelist=0123456789",
-                    )
-                ).strip()
-            except Exception:
-                ocr_text = ""
-            digits = "".join(ch for ch in ocr_text if ch.isdigit())
+        if (
+            pytesseract is not None
+            and 0.01 <= white_frac <= 0.99
+            and ("score" in roi_name.lower() or "clock" in roi_name.lower())
+        ):
+            digits = ""
+            for psm in (7, 8):
+                try:
+                    ocr_text = str(
+                        pytesseract.image_to_string(
+                            ocr_bin,
+                            config=f"--psm {psm} -c tessedit_char_whitelist=0123456789",
+                        )
+                    ).strip()
+                except Exception:
+                    ocr_text = ""
+                    continue
+                digits = "".join(ch for ch in ocr_text if ch.isdigit())
+                if digits:
+                    break
             if digits:
                 val = int(digits)
                 max_val = 90 if "clock" in roi_name.lower() else 30
