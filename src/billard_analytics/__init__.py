@@ -8,7 +8,7 @@ from types import ModuleType
 __version__ = "0.1.0"
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
-    {"ingest", "kinematics", "segmentation", "clips", "stats"}
+    {"ingest", "kinematics", "segmentation", "clips", "stats", "calibration", "golden"}
 )
 
 __all__ = [
@@ -18,6 +18,8 @@ __all__ = [
     "segmentation",
     "clips",
     "stats",
+    "calibration",
+    "golden",
 ]
 
 

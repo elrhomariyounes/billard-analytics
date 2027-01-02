@@ -13,6 +13,12 @@ ruleset_defaults:
   ball_in_hand_anywhere_on_foul: true
   combination_shots_legal: true
 
+phase2_geometry_defaults:
+  metric_canonical_size: [320, 640]
+  physical_table_mm: [990.0, 1980.0]
+  ball_radius_mm: 25.4
+  native_crop_pad_px: 30
+
 milestone_1_slices:
   - slice_id: "m1_uk_masters"
     match_id: "uk_up_masters_2026_final"
@@ -69,6 +75,8 @@ matches:
     shot_clock_regime: "uk_shot_clock_verify_exact"
     golden_break_wins_frame: false
     three_point_legal_break: true
+    frame_size_px: [1280, 720]
+    ball_set_palette: "red_yellow"
     roi:
       table_corners_px:
         - [458, 180]
@@ -120,6 +128,8 @@ matches:
     shot_clock_regime: "uk_shot_clock_verify_exact"
     golden_break_wins_frame: false
     three_point_legal_break: true
+    frame_size_px: [1280, 720]
+    ball_set_palette: "red_yellow"
     roi:
       table_corners_px:
         - [482, 206]
@@ -171,6 +181,8 @@ matches:
     shot_clock_notes: "Empirically verified via Milestone 2 scorebug OCR (613 reads, max=45.0s, likely_start=45s, EXT badge visible). Break format remains unconfirmed."
     golden_break_wins_frame: false
     three_point_legal_break: true
+    frame_size_px: [854, 480]
+    ball_set_palette: "red_yellow"
     roi:
       table_corners_px:
         - [302, 116]
@@ -219,6 +231,8 @@ matches:
     shot_clock_notes: "Visually verified 45s shot clock on broadcast scorebug at t=15s and t=30s (0 | 45 | 0, FIRST TO 8). Will also confirm via OCR in Notebook 02. Break format remains unconfirmed."
     golden_break_wins_frame: false
     three_point_legal_break: true
+    frame_size_px: [854, 480]
+    ball_set_palette: "red_yellow"
     roi:
       table_corners_px:
         - [302, 114]

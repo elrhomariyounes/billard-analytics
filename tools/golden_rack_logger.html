@@ -1,0 +1,2311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Golden 10-Rack Truth Logger — Phase 2.0 | Billard Analytics</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --bg-elev: #171e26;
+      --bg-panel: #1c242e;
+      --bg-hover: #242e3b;
+      --border: #2c3847;
+      --border-strong: #3e4e63;
+      --text: #e6edf3;
+      --text-muted: #93a1b3;
+      --text-dim: #6e7d91;
+      --accent: #2ea043;
+      --accent-soft: rgba(46, 160, 67, 0.16);
+      --accent-border: rgba(46, 160, 67, 0.55);
+      --amber: #e3a008;
+      --amber-soft: rgba(227, 160, 8, 0.16);
+      --amber-border: rgba(227, 160, 8, 0.65);
+      --blue: #58a6ff;
+      --blue-soft: rgba(88, 166, 255, 0.15);
+      --purple: #a371f7;
+      --purple-soft: rgba(163, 113, 247, 0.16);
+      --danger: #f85149;
+      --danger-soft: rgba(248, 81, 73, 0.14);
+      --radius: 10px;
+      --radius-sm: 6px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 60;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .badge-ok {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #6ee787;
+    }
+
+    .badge-warn {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: #f6c453;
+    }
+
+    .badge-err {
+      background: var(--danger-soft);
+      border-color: rgba(248, 81, 73, 0.55);
+      color: #ff9c97;
+    }
+
+    .badge-blue {
+      background: var(--blue-soft);
+      border-color: rgba(88, 166, 255, 0.55);
+      color: #9ecbff;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    button, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+      white-space: nowrap;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: #536882;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: #36b24d; border-color: #36b24d; }
+
+    .btn-blue {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--blue);
+      color: #b4d8ff;
+      font-weight: 600;
+    }
+
+    .btn-amber {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: #ffd166;
+      font-weight: 600;
+    }
+
+    .btn-danger {
+      color: #ff9c97;
+      border-color: rgba(248, 81, 73, 0.4);
+      background: transparent;
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+    }
+
+    .btn-sm { padding: 4px 8px; font-size: 11.5px; }
+    .btn-active {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+      color: #b4d8ff;
+    }
+
+    select, input[type="text"], input[type="number"] {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 5px 8px;
+      font-size: 12px;
+      font-family: var(--font-sans);
+    }
+
+    input[type="number"] {
+      font-family: var(--font-mono);
+    }
+
+    select:focus, input:focus {
+      outline: none;
+      border-color: var(--blue);
+    }
+
+    .hidden { display: none !important; }
+
+    /* Main Grid */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(370px, 470px);
+      gap: 14px;
+      padding: 14px 16px 24px;
+      max-width: 1740px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1100px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 13px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-weight: 650;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    /* Config strip */
+    .match-config-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--border);
+      background: #141b23;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .field label {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-dim);
+    }
+
+    /* Video Stage */
+    .video-stage {
+      position: relative;
+      background: #000;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    #ytPlayerHost, #localVideo {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #000;
+    }
+
+    .player-overlay-notice {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 20px;
+      text-align: center;
+      background: rgba(12, 16, 22, 0.9);
+      color: var(--text-muted);
+      z-index: 5;
+    }
+
+    /* Time HUD & Controls */
+    .controls-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding: 10px 13px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+
+    .time-hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .time-hud .time-item strong {
+      color: var(--blue);
+      font-size: 13px;
+    }
+
+    .time-hud a {
+      color: #79c0ff;
+      text-decoration: none;
+    }
+    .time-hud a:hover { text-decoration: underline; }
+
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 19px;
+      height: 19px;
+      padding: 0 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    /* Action Dock */
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .rack-state-card {
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    .stat-box {
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .stat-box .k {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-dim);
+    }
+
+    .stat-box .v {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .flags-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .flag-toggle {
+      flex: 1;
+      min-width: 105px;
+      justify-content: flex-start;
+      padding: 6px 8px;
+    }
+
+    .flag-toggle.armed-bih {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+      color: #a8d4ff;
+    }
+    .flag-toggle.armed-foul {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: #ff9c97;
+    }
+    .flag-toggle.armed-soft {
+      background: var(--purple-soft);
+      border-color: var(--purple);
+      color: #d8bfff;
+    }
+
+    .action-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .action-btn {
+      justify-content: flex-start;
+      padding: 8px 9px;
+      text-align: left;
+      white-space: normal;
+      font-size: 12px;
+    }
+
+    .cat-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .cat-btn {
+      width: 100%;
+      justify-content: flex-start;
+      padding: 7px 9px;
+      text-align: left;
+      gap: 8px;
+    }
+
+    .cat-btn .cat-sub {
+      color: var(--text-dim);
+      font-size: 11px;
+      margin-left: auto;
+      font-family: var(--font-mono);
+    }
+
+    /* Frame-end drawer */
+    .frame-end-box {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--amber-border);
+      background: rgba(227, 160, 8, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .frame-end-box h4 {
+      margin: 0;
+      font-size: 12.5px;
+      color: #ffd166;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 290px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+    }
+
+    th, td {
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      font-weight: 600;
+      z-index: 2;
+    }
+
+    tr:hover td { background: rgba(255, 255, 255, 0.025); }
+    tr.active-row td { background: rgba(88, 166, 255, 0.11); }
+
+    td a {
+      color: #79c0ff;
+      text-decoration: none;
+    }
+    td a:hover { text-decoration: underline; }
+
+    .mini-num {
+      width: 44px;
+      padding: 2px 4px;
+      font-size: 11px;
+      text-align: center;
+    }
+
+    .validation-list {
+      padding: 8px 12px;
+      max-height: 155px;
+      overflow-y: auto;
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .v-item {
+      padding: 4px 8px;
+      border-radius: 5px;
+      border-left: 3px solid var(--border);
+      background: var(--bg);
+    }
+    .v-item.err { border-left-color: var(--danger); color: #ffb3ae; }
+    .v-item.warn { border-left-color: var(--amber); color: #f6c453; }
+    .v-item.ok { border-left-color: var(--accent); color: #7ee787; }
+
+    .shortcut-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px 12px;
+      padding: 8px 13px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-elev);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 100;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      background: #1f2b38;
+      border: 1px solid var(--blue);
+      color: var(--text);
+      font-size: 12.5px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-title">Golden 10-Rack Truth Logger</span>
+      <span class="badge badge-blue">Phase 2.0 · 0 MB Local Stream</span>
+      <span id="benchProgressBadge" class="badge badge-warn">UK 0/5 · MA 0/5 · 0 shots</span>
+      <span id="consistencyBadge" class="badge">Ready</span>
+    </div>
+    <div class="toolbar">
+      <button id="btnExportRacks" class="btn-primary" title="Export ten_rack_golden_truth.csv">Export Racks CSV</button>
+      <button id="btnExportShots" class="btn-primary" title="Export ten_rack_shots_truth.csv">Export Shots CSV</button>
+      <button id="btnBackupJson" title="Download full JSON session backup">Backup JSON</button>
+      <button id="btnRestoreJson" title="Restore saved JSON session">Restore JSON</button>
+      <input id="restoreJsonInput" type="file" accept=".json" class="hidden">
+      <button id="btnResetAll" class="btn-danger btn-sm" title="Clear localStorage session">Reset All</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- LEFT COLUMN: Player + Logged Tables -->
+    <section style="display:flex; flex-direction:column; gap:12px; min-width:0;">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="ctrl-group">
+            <span class="panel-title">Source Stream</span>
+            <button id="btnModeYT" class="btn-sm btn-active">YouTube IFrame (0 MB)</button>
+            <button id="btnModeLocal" class="btn-sm">Local Snippet (.mp4)</button>
+            <input id="localVideoInput" type="file" accept="video/mp4,video/webm,video/*" class="hidden">
+          </div>
+          <div class="ctrl-group">
+            <span id="autosaveStatus" class="badge">Autosave ready</span>
+          </div>
+        </div>
+
+        <div class="match-config-bar">
+          <div class="field" style="grid-column: span 2;">
+            <label for="matchPresetSelect">Match Preset</label>
+            <select id="matchPresetSelect"></select>
+          </div>
+          <div class="field">
+            <label for="sliceOffsetInput" title="Paste exact source_offset_sec from Colab Notebook 05 manifest">slice_start_offset_sec</label>
+            <input id="sliceOffsetInput" type="number" step="0.0001" value="0">
+          </div>
+          <div class="field hidden" id="snippetOffsetField">
+            <label for="snippetOffsetInput" title="Start timestamp of local 5-rack snippet inside the Colab slice">snippet_start_in_slice</label>
+            <input id="snippetOffsetInput" type="number" step="0.01" value="0">
+          </div>
+          <div class="field">
+            <label for="clockRegimeInput">shot_clock_regime</label>
+            <input id="clockRegimeInput" type="text" value="uk_up_30s">
+          </div>
+          <div class="field">
+            <label for="breakFormatSelect">break_format_observed</label>
+            <select id="breakFormatSelect">
+              <option value="alternating">alternating</option>
+              <option value="winner_breaks">winner_breaks</option>
+              <option value="loser_breaks">loser_breaks</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="video-stage">
+          <div id="ytPlayerHost"></div>
+          <video id="localVideo" class="hidden" controls playsinline></video>
+          <div id="playerNotice" class="player-overlay-notice hidden">
+            <div id="playerNoticeText" style="max-width:520px;"></div>
+            <div class="ctrl-group">
+              <button id="btnRetryYT" class="btn-blue">Load / Reload YouTube Stream</button>
+              <button id="btnPickLocalFromNotice">Load Local Preview .mp4</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="time-hud">
+            <span class="time-item">YouTube t: <strong id="hudYtTime">0.00s</strong> (<span id="hudYtHms">00:00:00</span>)</span>
+            <span class="time-item">Local slice t: <strong id="hudLocalTime">0.00s</strong></span>
+            <span class="time-item">Link: <a id="hudYtLink" href="#" target="_blank" rel="noopener">?t=0s</a></span>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-group">
+              <button id="btnPlayPause" class="btn-blue">Play / Pause</button>
+              <button id="btnStepBack5" class="btn-sm">-5s</button>
+              <button id="btnStepBack1" class="btn-sm">-1s</button>
+              <button id="btnStepBackFrame" class="btn-sm">-0.04s</button>
+              <button id="btnStepFwdFrame" class="btn-sm">+0.04s</button>
+              <button id="btnStepFwd1" class="btn-sm">+1s</button>
+              <button id="btnStepFwd5" class="btn-sm">+5s</button>
+            </div>
+            <div class="ctrl-group">
+              <span style="font-size:11px; color:var(--text-dim);">Speed:</span>
+              <button class="btn-sm speed-btn" data-rate="0.5">0.5x</button>
+              <button class="btn-sm speed-btn btn-active" data-rate="1">1x</button>
+              <button class="btn-sm speed-btn" data-rate="1.5">1.5x</button>
+              <button class="btn-sm speed-btn" data-rate="2">2x</button>
+              <input id="seekToInput" type="number" step="1" placeholder="Seek YT s" style="width:88px;">
+              <button id="btnSeekTo" class="btn-sm">Seek</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="shortcut-strip">
+          <span><kbd>Space</kbd> Play/Pause</span>
+          <span><kbd>,</kbd>/<kbd>.</kbd> ±0.04s</span>
+          <span><kbd>←</kbd>/<kbd>→</kbd> ±1s</span>
+          <span><kbd>Shift+←/→</kbd> ±5s</span>
+          <span><kbd>B</kbd> Break / New Rack</span>
+          <span><kbd>P</kbd> Continuing Pot</span>
+          <span><kbd>1</kbd>–<kbd>5</kbd> Visit End (auto-flip)</span>
+          <span><kbd>S</kbd> Soft Safety</span>
+          <span><kbd>H</kbd> Ball-in-Hand</span>
+          <span><kbd>F</kbd> Scratch/Foul</span>
+          <span><kbd>W</kbd> End Frame</span>
+        </div>
+      </div>
+
+      <!-- Shots Table for Active Rack -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title" id="shotsTableTitle">Active Rack Shots (0)</span>
+          <div class="ctrl-group">
+            <button id="btnUndoShot" class="btn-sm">Undo Last Shot</button>
+            <button id="btnConvertBreakDry" class="btn-sm btn-amber" title="Convert current rack's break shot to Dry Break & advance to Visit 2">Mark Break Dry → V2</button>
+            <button id="btnConvertBreakFoul" class="btn-sm btn-danger" title="Convert current rack's break shot to Scratch/Foul & advance to Visit 2 with BIH">Mark Break Foul → V2 (BIH)</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>V.S</th>
+                <th>Player</th>
+                <th>t_strike</th>
+                <th>Type</th>
+                <th>Own</th>
+                <th>Opp</th>
+                <th>8B</th>
+                <th>Flags</th>
+                <th>Category</th>
+                <th>YT</th>
+                <th>Del</th>
+              </tr>
+            </thead>
+            <tbody id="shotsTbody">
+              <tr><td colspan="12" style="color:var(--text-dim); text-align:center; padding:14px;">Press <strong>B</strong> at break strike to start Rack #1.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Logged Racks Summary Table -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title" id="racksTableTitle">Logged Golden Racks (0/10)</span>
+          <span style="font-size:11px; color:var(--text-dim);">Click any rack row to inspect/edit its shots</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Match</th>
+                <th>R#</th>
+                <th>Breaker</th>
+                <th>Winner</th>
+                <th>Break</th>
+                <th>End Type</th>
+                <th>R&amp;D</th>
+                <th>RD</th>
+                <th>Shots</th>
+                <th>Visits</th>
+                <th>YT Link</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="racksTbody">
+              <tr><td colspan="12" style="color:var(--text-dim); text-align:center; padding:14px;">No racks logged yet. Target: 5 consecutive UK + 5 consecutive Morocco racks.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: Fast Keyboard Action Deck + Consistency Checker -->
+    <aside class="side-col">
+      <!-- Active Rack & Visit State -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Active Rack &amp; Visit State</span>
+          <div class="ctrl-group">
+            <label for="rackNumInput" style="font-size:11px; color:var(--text-dim);">Next R#</label>
+            <input id="rackNumInput" type="number" min="1" value="1" style="width:56px;">
+            <select id="breakerSelect" title="Breaker for next rack"></select>
+          </div>
+        </div>
+
+        <div class="rack-state-card">
+          <div class="state-grid">
+            <div class="stat-box">
+              <div class="k">Active Rack</div>
+              <div class="v" id="stRack">None</div>
+            </div>
+            <div class="stat-box">
+              <div class="k">Visit / Shot</div>
+              <div class="v" id="stVisit">V- · S-</div>
+            </div>
+            <div class="stat-box">
+              <div class="k">Active Player</div>
+              <div class="v" id="stPlayer">—</div>
+            </div>
+          </div>
+
+          <div class="flags-row">
+            <button id="btnFlagBIH" class="flag-toggle"><kbd>H</kbd> BIH: OFF</button>
+            <button id="btnFlagFoul" class="flag-toggle"><kbd>F</kbd> Foul/Scratch: OFF</button>
+            <button id="btnFlagSoft" class="flag-toggle"><kbd>S</kbd> Soft Safety: OFF</button>
+          </div>
+
+          <div class="action-grid">
+            <button id="btnLogBreak" class="action-btn btn-primary"><kbd>B</kbd> Start Rack &amp; Log Break</button>
+            <button id="btnLogPot" class="action-btn btn-blue"><kbd>P</kbd> Continuing Legal Pot</button>
+          </div>
+
+          <div style="font-size:11px; font-weight:600; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em; margin-top:2px;">
+            Non-Winning Visit End (Auto-Advances Visit &amp; Flips Player)
+          </div>
+          <div class="cat-grid">
+            <button class="cat-btn" data-cat="unforced_pot_miss"><kbd>1</kbd> Unforced Pot Miss <span class="cat-sub">unforced_pot_miss</span></button>
+            <button class="cat-btn" data-cat="intentional_safety"><kbd>2</kbd> Intentional Safety (+S Soft) <span class="cat-sub">intentional_safety</span></button>
+            <button class="cat-btn" data-cat="intentional_snooker"><kbd>3</kbd> Intentional Snooker / Hook <span class="cat-sub">intentional_snooker</span></button>
+            <button class="cat-btn" data-cat="two_way_shot"><kbd>4</kbd> Two-Way Shot <span class="cat-sub">two_way_shot</span></button>
+            <button class="cat-btn" data-cat="forced_escape_unclassifiable"><kbd>5</kbd> Forced / Escape / Unclass. <span class="cat-sub">forced_escape</span></button>
+          </div>
+
+          <div style="display:flex; gap:6px; align-items:center; margin-top:2px;">
+            <button id="btnOpenFrameEnd" class="btn-amber" style="flex:1;"><kbd>W</kbd> Log Frame End / Concession / Re-Rack</button>
+            <button id="btnManualFlipPlayer" class="btn-sm" title="Swap active player before logging">Flip Player</button>
+          </div>
+
+          <!-- Inline Frame-End Completion Panel -->
+          <div id="frameEndDrawer" class="frame-end-box hidden">
+            <h4>Close Active Rack at Current Timestamp (<span id="feTimestampLabel">0.00s</span>)</h4>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
+              <div class="field">
+                <label for="feEndType">frame_end_type</label>
+                <select id="feEndType">
+                  <option value="legal_8ball">legal_8ball (Active player pots 8)</option>
+                  <option value="foul_8ball">foul_8ball (Active player fouls 8)</option>
+                  <option value="concession">concession (Opponent concedes)</option>
+                  <option value="rerack_3pt">rerack_3pt (Illegal 3-pt break)</option>
+                  <option value="rerack_stalemate">rerack_stalemate (Stalemate)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="feWinner">Winner</label>
+                <select id="feWinner"></select>
+              </div>
+              <div class="field">
+                <label for="feBallsRem">balls_remaining_at_visit_start (RD)</label>
+                <input id="feBallsRem" type="number" min="1" max="8" value="8">
+              </div>
+              <div class="field">
+                <label for="feRespotted">8-ball respotted on break?</label>
+                <select id="feRespotted">
+                  <option value="false">false</option>
+                  <option value="true">true</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="feNotes">Rack Notes (optional)</label>
+              <input id="feNotes" type="text" placeholder="e.g., Clean break & dish, 2 reds on break">
+            </div>
+            <div style="display:flex; gap:6px; justify-content:flex-end;">
+              <button id="btnCancelFrameEnd" class="btn-sm">Cancel</button>
+              <button id="btnConfirmFrameEnd" class="btn-primary btn-sm">Confirm &amp; Close Rack</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Gate 2.0 Consistency Checker -->
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Live Gate 2.0 Consistency Checker</span>
+          <span id="validatorCountBadge" class="badge">0 issues</span>
+        </div>
+        <div id="validationList" class="validation-list">
+          <div class="v-item warn">Start logging 5 consecutive racks from UK Masters 2026 Final and 5 consecutive racks from Morocco WEQ3 Final.</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const STORAGE_KEY = "billard_analytics_phase2_0_golden_logger_v1";
+
+      const MATCH_PRESETS = {
+        uk_up_masters_2026_final: {
+          match_id: "uk_up_masters_2026_final",
+          label: "UK — Ultimate Pool Masters 2026 Final (Target: 5 racks)",
+          cohort: "europe_uk",
+          youtube_id: "vMYuTdOv0T4",
+          players: ["Callum Singleton", "Declan Brennan"],
+          default_offset_sec: 0,
+          default_seek_sec: 300,
+          shot_clock_regime: "uk_up_30s",
+          break_format: "alternating",
+          required_racks: 5,
+        },
+        ma_weq3_final: {
+          match_id: "ma_weq3_final",
+          label: "Morocco — WEQ 3 Final (Target: 5 racks, starts 10:49:53)",
+          cohort: "morocco",
+          youtube_id: "FhgQ-HzvYRE",
+          players: ["Abderrahim Bendouro", "Soulaiman Ouzzaouit"],
+          default_offset_sec: 38993,
+          default_seek_sec: 38993,
+          shot_clock_regime: "morocco_weq_45s",
+          break_format: "alternating",
+          required_racks: 5,
+        },
+        uk_up_series_gf_wr1: {
+          match_id: "uk_up_series_gf_wr1",
+          label: "UK — UP Series Grand Final WR1 (Optional extra)",
+          cohort: "europe_uk",
+          youtube_id: "sMNNHc_DKoY",
+          players: ["Tom Cousins", "Rob Dagnall"],
+          default_offset_sec: 0,
+          default_seek_sec: 300,
+          shot_clock_regime: "uk_up_30s",
+          break_format: "alternating",
+          required_racks: 0,
+        },
+        ma_weq4_masters_final: {
+          match_id: "ma_weq4_masters_final",
+          label: "Morocco — WEQ 4 Masters Final (Optional extra, starts 04:42:12)",
+          cohort: "morocco",
+          youtube_id: "k2atv5vC0Rc",
+          players: ["Abderrahman Ech-chorfy", "Khalil RJ"],
+          default_offset_sec: 16932,
+          default_seek_sec: 16932,
+          shot_clock_regime: "morocco_weq_45s",
+          break_format: "alternating",
+          required_racks: 0,
+        },
+      };
+
+      const RACK_CSV_COLS = [
+        "match_id", "cohort", "rack_number", "slice_start_offset_sec", "break_t_sec",
+        "end_t_sec", "breaker", "winner", "break_outcome", "is_legal_break",
+        "is_completed_frame", "eight_ball_on_break_respotted", "frame_end_type",
+        "rack_and_dish", "reverse_dish", "reverse_dish_player",
+        "balls_remaining_at_visit_start", "had_ball_in_hand_on_reverse_dish",
+        "total_shots", "total_visits", "shot_clock_regime", "break_format_observed",
+        "youtube_t_sec", "youtube_url", "notes",
+      ];
+
+      const SHOT_CSV_COLS = [
+        "shot_uid", "match_id", "cohort", "rack_number", "visit_number",
+        "shot_in_rack", "shot_in_visit", "player", "t_strike", "is_break",
+        "is_pot", "own_balls_potted", "opp_balls_potted", "black_potted",
+        "cue_scratched", "had_ball_in_hand", "is_non_winning_visit_end",
+        "tactical_category_truth", "is_soft_containing_safety",
+        "youtube_t_sec", "youtube_url", "notes",
+      ];
+
+      const state = {
+        mode: "youtube", // "youtube" | "local"
+        matchId: "uk_up_masters_2026_final",
+        offsetsByMatch: {
+          uk_up_masters_2026_final: 0,
+          ma_weq3_final: 38993,
+          uk_up_series_gf_wr1: 0,
+          ma_weq4_masters_final: 16932,
+        },
+        snippetOffsetsByMatch: {
+          uk_up_masters_2026_final: 0,
+          ma_weq3_final: 0,
+          uk_up_series_gf_wr1: 0,
+          ma_weq4_masters_final: 0,
+        },
+        clockByMatch: {
+          uk_up_masters_2026_final: "uk_up_30s",
+          ma_weq3_final: "morocco_weq_45s",
+          uk_up_series_gf_wr1: "uk_up_30s",
+          ma_weq4_masters_final: "morocco_weq_45s",
+        },
+        breakFormatByMatch: {
+          uk_up_masters_2026_final: "alternating",
+          ma_weq3_final: "alternating",
+          uk_up_series_gf_wr1: "alternating",
+          ma_weq4_masters_final: "alternating",
+        },
+        racks: [], // Array of rack objects { key, ...rack fields, closed, shots: [] }
+        activeRackKey: null,
+        activeVisit: 1,
+        activePlayer: "",
+        armedBIH: false,
+        armedFoul: false,
+        armedSoft: false,
+        playbackRate: 1,
+      };
+
+      let ytPlayer = null;
+      let ytApiReady = false;
+      let ytPlayerReady = false;
+      let localObjectUrl = null;
+      let toastTimer = null;
+
+      // DOM refs
+      const el = (id) => document.getElementById(id);
+      const matchPresetSelect = el("matchPresetSelect");
+      const sliceOffsetInput = el("sliceOffsetInput");
+      const snippetOffsetInput = el("snippetOffsetInput");
+      const snippetOffsetField = el("snippetOffsetField");
+      const clockRegimeInput = el("clockRegimeInput");
+      const breakFormatSelect = el("breakFormatSelect");
+      const localVideo = el("localVideo");
+      const ytPlayerHost = el("ytPlayerHost");
+      const playerNotice = el("playerNotice");
+      const playerNoticeText = el("playerNoticeText");
+      const breakerSelect = el("breakerSelect");
+      const rackNumInput = el("rackNumInput");
+      const frameEndDrawer = el("frameEndDrawer");
+
+      function showToast(msg) {
+        const t = el("toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+      }
+
+      function currentMatch() {
+        return MATCH_PRESETS[state.matchId];
+      }
+
+      function opponentOf(matchId, player) {
+        const players = MATCH_PRESETS[matchId]?.players || [];
+        if (players.length !== 2) return "";
+        return players[0] === player ? players[1] : players[0];
+      }
+
+      function formatHms(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        return [h, m, r].map((v) => String(v).padStart(2, "0")).join(":");
+      }
+
+      function ytUrl(youtubeId, youtubeTSec) {
+        const tInt = Math.max(0, Math.round(Number(youtubeTSec) || 0));
+        return `https://www.youtube.com/watch?v=${youtubeId}&t=${tInt}s`;
+      }
+
+      function round3(v) {
+        return Math.round((Number(v) || 0) * 1000) / 1000;
+      }
+
+      function getActiveRack() {
+        if (!state.activeRackKey) return null;
+        return state.racks.find((r) => r.key === state.activeRackKey) || null;
+      }
+
+      function getCurrentTimes() {
+        const offset = Number(state.offsetsByMatch[state.matchId]) || 0;
+        const snipOff = Number(state.snippetOffsetsByMatch[state.matchId]) || 0;
+        if (state.mode === "local") {
+          const vidT = Number(localVideo.currentTime) || 0;
+          const localT = round3(snipOff + vidT);
+          const ytT = round3(offset + localT);
+          return { localT, ytT };
+        }
+        let ytT = Number(currentMatch().default_seek_sec) || 0;
+        if (ytPlayer && ytPlayerReady && typeof ytPlayer.getCurrentTime === "function") {
+          const cur = ytPlayer.getCurrentTime();
+          if (Number.isFinite(cur)) ytT = cur;
+        }
+        const localT = round3(Math.max(0, ytT - offset));
+        return { localT, ytT: round3(offset + localT) };
+      }
+
+      function seekToYoutubeSec(targetYtSec) {
+        const offset = Number(state.offsetsByMatch[state.matchId]) || 0;
+        const snipOff = Number(state.snippetOffsetsByMatch[state.matchId]) || 0;
+        if (state.mode === "local") {
+          localVideo.currentTime = Math.max(0, targetYtSec - offset - snipOff);
+        } else if (ytPlayer && ytPlayerReady && typeof ytPlayer.seekTo === "function") {
+          ytPlayer.seekTo(Math.max(0, targetYtSec), true);
+        }
+      }
+
+      function stepTime(deltaSec) {
+        if (state.mode === "local") {
+          localVideo.currentTime = Math.max(0, (localVideo.currentTime || 0) + deltaSec);
+        } else if (ytPlayer && ytPlayerReady && typeof ytPlayer.getCurrentTime === "function") {
+          const cur = ytPlayer.getCurrentTime() || 0;
+          ytPlayer.seekTo(Math.max(0, cur + deltaSec), true);
+        }
+      }
+
+      function togglePlayPause() {
+        if (state.mode === "local") {
+          if (localVideo.paused) localVideo.play().catch(() => {});
+          else localVideo.pause();
+        } else if (ytPlayer && ytPlayerReady && typeof ytPlayer.getPlayerState === "function") {
+          const st = ytPlayer.getPlayerState();
+          if (st === 1) ytPlayer.pauseVideo();
+          else ytPlayer.playVideo();
+        }
+      }
+
+      function setPlaybackRate(rate) {
+        state.playbackRate = rate;
+        if (state.mode === "local") {
+          localVideo.playbackRate = rate;
+        } else if (ytPlayer && ytPlayerReady && typeof ytPlayer.setPlaybackRate === "function") {
+          ytPlayer.setPlaybackRate(rate);
+        }
+        document.querySelectorAll(".speed-btn").forEach((b) => {
+          b.classList.toggle("btn-active", Number(b.dataset.rate) === rate);
+        });
+      }
+
+      // --- YouTube IFrame Player API ---
+      function loadYouTubeApi() {
+        if (window.YT && window.YT.Player) {
+          ytApiReady = true;
+          initOrCueYouTube();
+          return;
+        }
+        const tag = document.createElement("script");
+        tag.src = "https://www.youtube.com/iframe_api";
+        tag.onerror = () => {
+          showPlayerNotice(
+            "Could not load YouTube IFrame API (offline or blocked). You can switch to Local Snippet (.mp4) mode or check network connectivity."
+          );
+        };
+        document.head.appendChild(tag);
+      }
+
+      window.onYouTubeIframeAPIReady = () => {
+        ytApiReady = true;
+        if (state.mode === "youtube") initOrCueYouTube();
+      };
+
+      function showPlayerNotice(htmlMsg) {
+        playerNoticeText.innerHTML = htmlMsg;
+        playerNotice.classList.remove("hidden");
+      }
+
+      function hidePlayerNotice() {
+        playerNotice.classList.add("hidden");
+      }
+
+      function initOrCueYouTube() {
+        if (state.mode !== "youtube") return;
+        const m = currentMatch();
+        if (!ytApiReady || !window.YT || !window.YT.Player) {
+          loadYouTubeApi();
+          return;
+        }
+        hidePlayerNotice();
+        if (ytPlayer && ytPlayerReady && typeof ytPlayer.cueVideoById === "function") {
+          ytPlayer.cueVideoById({
+            videoId: m.youtube_id,
+            startSeconds: Math.floor(m.default_seek_sec || 0),
+          });
+          setPlaybackRate(state.playbackRate);
+          return;
+        }
+        ytPlayerHost.innerHTML = '<div id="ytInnerDiv" style="width:100%;height:100%;"></div>';
+        const playerVars = {
+          rel: 0,
+          modestbranding: 1,
+          enablejsapi: 1,
+          start: Math.floor(m.default_seek_sec || 0),
+        };
+        if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+          playerVars.origin = window.location.origin;
+        }
+        ytPlayer = new window.YT.Player("ytInnerDiv", {
+          width: "100%",
+          height: "100%",
+          videoId: m.youtube_id,
+          playerVars,
+          events: {
+            onReady: () => {
+              ytPlayerReady = true;
+              hidePlayerNotice();
+              setPlaybackRate(state.playbackRate);
+            },
+            onError: (ev) => {
+              const fileHint = window.location.protocol === "file:"
+                ? "<br><br><strong>Tip:</strong> Opening via <code>file://</code> can trigger YouTube Error 153 in some browsers. Run <code>python -m http.server 8000</code> inside <code>tools/</code> and open <code>http://localhost:8000/golden_rack_logger.html</code> (0 MB download), or switch to <strong>Local Snippet (.mp4)</strong>."
+                : "";
+              showPlayerNotice(`YouTube Player Error (code ${ev.data}).${fileHint}`);
+            },
+          },
+        });
+      }
+
+      // --- Persistence ---
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            matchId: state.matchId,
+            offsetsByMatch: state.offsetsByMatch,
+            snippetOffsetsByMatch: state.snippetOffsetsByMatch,
+            clockByMatch: state.clockByMatch,
+            breakFormatByMatch: state.breakFormatByMatch,
+            racks: state.racks,
+            activeRackKey: state.activeRackKey,
+            activeVisit: state.activeVisit,
+            activePlayer: state.activePlayer,
+          }));
+          el("autosaveStatus").textContent = "Saved " + new Date().toLocaleTimeString();
+        } catch (err) {
+          el("autosaveStatus").textContent = "Save failed";
+        }
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            if (parsed.matchId && MATCH_PRESETS[parsed.matchId]) state.matchId = parsed.matchId;
+            if (parsed.offsetsByMatch) Object.assign(state.offsetsByMatch, parsed.offsetsByMatch);
+            if (parsed.snippetOffsetsByMatch) Object.assign(state.snippetOffsetsByMatch, parsed.snippetOffsetsByMatch);
+            if (parsed.clockByMatch) Object.assign(state.clockByMatch, parsed.clockByMatch);
+            if (parsed.breakFormatByMatch) Object.assign(state.breakFormatByMatch, parsed.breakFormatByMatch);
+            if (Array.isArray(parsed.racks)) state.racks = parsed.racks;
+            state.activeRackKey = parsed.activeRackKey || null;
+            state.activeVisit = Number(parsed.activeVisit) || 1;
+            state.activePlayer = parsed.activePlayer || "";
+          }
+        } catch (_) {}
+      }
+
+      // --- Rack & Shot Logging ---
+      function recomputeRackDerived(rack) {
+        const m = MATCH_PRESETS[rack.match_id];
+        const offset = Number(rack.slice_start_offset_sec) || 0;
+        // Re-index shot_in_rack, shot_in_visit, shot_uid, youtube fields
+        let visitCounts = {};
+        let distinctVisits = new Set();
+        rack.shots.forEach((sh, idx) => {
+          sh.shot_in_rack = idx + 1;
+          distinctVisits.add(sh.visit_number);
+          visitCounts[sh.visit_number] = (visitCounts[sh.visit_number] || 0) + 1;
+          sh.shot_in_visit = visitCounts[sh.visit_number];
+          sh.is_break = idx === 0;
+          sh.shot_uid = `${rack.match_id}_R${String(rack.rack_number).padStart(2, "0")}_S${String(sh.shot_in_rack).padStart(2, "0")}`;
+          sh.youtube_t_sec = round3(offset + sh.t_strike);
+          sh.youtube_url = ytUrl(m.youtube_id, sh.youtube_t_sec);
+        });
+        rack.total_shots = rack.shots.length;
+        rack.total_visits = Math.max(1, distinctVisits.size);
+        if (rack.shots.length > 0) {
+          rack.break_t_sec = rack.shots[0].t_strike;
+          rack.youtube_t_sec = round3(offset + rack.break_t_sec);
+          rack.youtube_url = ytUrl(m.youtube_id, rack.youtube_t_sec);
+          if (!rack.closed || rack.end_t_sec < rack.shots[rack.shots.length - 1].t_strike) {
+            rack.end_t_sec = rack.shots[rack.shots.length - 1].t_strike;
+          }
+        }
+        // Auto-sync rack_and_dish & reverse_dish if closed
+        if (rack.closed) {
+          const isCompleted = !["rerack_3pt", "rerack_stalemate"].includes(rack.frame_end_type);
+          rack.is_completed_frame = isCompleted;
+          rack.is_legal_break = rack.break_outcome !== "illegal_3pt_rerack";
+          rack.rack_and_dish = Boolean(
+            isCompleted &&
+            rack.is_legal_break &&
+            rack.break_outcome === "wet_legal" &&
+            rack.total_visits === 1 &&
+            rack.winner === rack.breaker &&
+            rack.frame_end_type !== "foul_8ball"
+          );
+          rack.reverse_dish = Boolean(
+            isCompleted &&
+            rack.is_legal_break &&
+            rack.total_visits === 2 &&
+            rack.winner &&
+            rack.winner !== rack.breaker &&
+            rack.frame_end_type !== "foul_8ball"
+          );
+          rack.reverse_dish_player = rack.reverse_dish ? rack.winner : "";
+          const v2Shot1 = rack.shots.find((s) => s.visit_number === 2 && s.shot_in_visit === 1);
+          rack.had_ball_in_hand_on_reverse_dish = rack.reverse_dish
+            ? Boolean(v2Shot1 && v2Shot1.had_ball_in_hand)
+            : "";
+          if (!rack.reverse_dish) {
+            rack.balls_remaining_at_visit_start = "";
+          }
+        }
+      }
+
+      function nextRackNumberForMatch(matchId) {
+        const nums = state.racks
+          .filter((r) => r.match_id === matchId)
+          .map((r) => Number(r.rack_number) || 0);
+        return nums.length ? Math.max(...nums) + 1 : 1;
+      }
+
+      function logBreakStartRack() {
+        const m = currentMatch();
+        const { localT, ytT } = getCurrentTimes();
+        const rnum = Math.max(1, parseInt(rackNumInput.value, 10) || nextRackNumberForMatch(m.match_id));
+        const key = `${m.match_id}#${rnum}`;
+        if (state.racks.some((r) => r.key === key)) {
+          showToast(`Rack #${rnum} already exists for ${m.match_id}. Increment Next R#.`);
+          return;
+        }
+        const breaker = breakerSelect.value || m.players[0];
+        const offset = Number(state.offsetsByMatch[m.match_id]) || 0;
+
+        const rack = {
+          key,
+          match_id: m.match_id,
+          cohort: m.cohort,
+          rack_number: rnum,
+          slice_start_offset_sec: offset,
+          break_t_sec: localT,
+          end_t_sec: localT,
+          breaker,
+          winner: "",
+          break_outcome: "wet_legal",
+          is_legal_break: true,
+          is_completed_frame: false,
+          eight_ball_on_break_respotted: false,
+          frame_end_type: "legal_8ball",
+          rack_and_dish: false,
+          reverse_dish: false,
+          reverse_dish_player: "",
+          balls_remaining_at_visit_start: "",
+          had_ball_in_hand_on_reverse_dish: "",
+          total_shots: 1,
+          total_visits: 1,
+          shot_clock_regime: state.clockByMatch[m.match_id] || m.shot_clock_regime,
+          break_format_observed: state.breakFormatByMatch[m.match_id] || m.break_format,
+          youtube_t_sec: ytT,
+          youtube_url: ytUrl(m.youtube_id, ytT),
+          notes: "",
+          closed: false,
+          shots: [],
+        };
+
+        const breakShot = {
+          shot_uid: "",
+          match_id: m.match_id,
+          cohort: m.cohort,
+          rack_number: rnum,
+          visit_number: 1,
+          shot_in_rack: 1,
+          shot_in_visit: 1,
+          player: breaker,
+          t_strike: localT,
+          is_break: true,
+          is_pot: !state.armedFoul,
+          own_balls_potted: state.armedFoul ? 0 : 1,
+          opp_balls_potted: 0,
+          black_potted: 0,
+          cue_scratched: state.armedFoul,
+          had_ball_in_hand: false,
+          is_non_winning_visit_end: state.armedFoul,
+          tactical_category_truth: state.armedFoul ? "forced_escape_unclassifiable" : "",
+          is_soft_containing_safety: false,
+          youtube_t_sec: ytT,
+          youtube_url: ytUrl(m.youtube_id, ytT),
+          notes: "",
+        };
+
+        rack.shots.push(breakShot);
+        if (state.armedFoul) {
+          rack.break_outcome = "scratch_or_foul";
+          state.activeVisit = 2;
+          state.activePlayer = opponentOf(m.match_id, breaker);
+          state.armedBIH = true;
+          state.armedFoul = false;
+        } else {
+          state.activeVisit = 1;
+          state.activePlayer = breaker;
+          state.armedBIH = false;
+        }
+        state.armedSoft = false;
+
+        recomputeRackDerived(rack);
+        state.racks.push(rack);
+        state.activeRackKey = rack.key;
+        rackNumInput.value = String(nextRackNumberForMatch(m.match_id));
+        frameEndDrawer.classList.add("hidden");
+        saveState();
+        renderAll();
+        showToast(`Started ${m.match_id} Rack #${rnum} (${breaker} break @ ${localT.toFixed(2)}s)`);
+      }
+
+      function markBreakOutcome(mode) {
+        const rack = getActiveRack();
+        if (!rack || rack.shots.length === 0) {
+          showToast("No active rack break shot to update.");
+          return;
+        }
+        const b = rack.shots[0];
+        if (mode === "dry") {
+          rack.break_outcome = "dry_legal";
+          b.is_pot = false;
+          b.own_balls_potted = 0;
+          b.opp_balls_potted = 0;
+          b.cue_scratched = false;
+          b.is_non_winning_visit_end = true;
+          b.tactical_category_truth = "forced_escape_unclassifiable";
+          if (rack.shots.length === 1) {
+            state.activeVisit = 2;
+            state.activePlayer = opponentOf(rack.match_id, rack.breaker);
+            state.armedBIH = false;
+          }
+          showToast("Break marked Dry Legal → Visit 2 active");
+        } else if (mode === "foul") {
+          rack.break_outcome = "scratch_or_foul";
+          b.is_pot = false;
+          b.cue_scratched = true;
+          b.is_non_winning_visit_end = true;
+          b.tactical_category_truth = "forced_escape_unclassifiable";
+          if (rack.shots.length === 1) {
+            state.activeVisit = 2;
+            state.activePlayer = opponentOf(rack.match_id, rack.breaker);
+            state.armedBIH = true;
+          }
+          showToast("Break marked Scratch/Foul → Visit 2 active (BIH armed)");
+        }
+        recomputeRackDerived(rack);
+        saveState();
+        renderAll();
+      }
+
+      function logContinuingPot() {
+        const rack = getActiveRack();
+        if (!rack) {
+          showToast("Press B first to start a rack.");
+          return;
+        }
+        const { localT, ytT } = getCurrentTimes();
+        const m = MATCH_PRESETS[rack.match_id];
+        const shot = {
+          shot_uid: "",
+          match_id: rack.match_id,
+          cohort: rack.cohort,
+          rack_number: rack.rack_number,
+          visit_number: state.activeVisit,
+          shot_in_rack: rack.shots.length + 1,
+          shot_in_visit: 1,
+          player: state.activePlayer,
+          t_strike: localT,
+          is_break: false,
+          is_pot: true,
+          own_balls_potted: 1,
+          opp_balls_potted: 0,
+          black_potted: 0,
+          cue_scratched: false,
+          had_ball_in_hand: state.armedBIH,
+          is_non_winning_visit_end: false,
+          tactical_category_truth: "",
+          is_soft_containing_safety: false,
+          youtube_t_sec: ytT,
+          youtube_url: ytUrl(m.youtube_id, ytT),
+          notes: "",
+        };
+        rack.shots.push(shot);
+        state.armedBIH = false;
+        state.armedFoul = false;
+        state.armedSoft = false;
+        recomputeRackDerived(rack);
+        saveState();
+        renderAll();
+        showToast(`Logged Pot (${shot.player}, V${shot.visit_number}.S${shot.shot_in_visit} @ ${localT.toFixed(2)}s)`);
+      }
+
+      function logVisitEndShot(categoryCode) {
+        const rack = getActiveRack();
+        if (!rack) {
+          showToast("Press B first to start a rack.");
+          return;
+        }
+        const { localT, ytT } = getCurrentTimes();
+        const m = MATCH_PRESETS[rack.match_id];
+        const isSoft = categoryCode === "intentional_safety" && state.armedSoft;
+        const scratched = state.armedFoul;
+
+        const shot = {
+          shot_uid: "",
+          match_id: rack.match_id,
+          cohort: rack.cohort,
+          rack_number: rack.rack_number,
+          visit_number: state.activeVisit,
+          shot_in_rack: rack.shots.length + 1,
+          shot_in_visit: 1,
+          player: state.activePlayer,
+          t_strike: localT,
+          is_break: false,
+          is_pot: false,
+          own_balls_potted: 0,
+          opp_balls_potted: 0,
+          black_potted: 0,
+          cue_scratched: scratched,
+          had_ball_in_hand: state.armedBIH,
+          is_non_winning_visit_end: true,
+          tactical_category_truth: categoryCode,
+          is_soft_containing_safety: isSoft,
+          youtube_t_sec: ytT,
+          youtube_url: ytUrl(m.youtube_id, ytT),
+          notes: "",
+        };
+        rack.shots.push(shot);
+
+        // Auto-advance visit and strictly alternate player (International 8-Ball Visit-Parity)
+        state.activeVisit += 1;
+        state.activePlayer = opponentOf(rack.match_id, state.activePlayer);
+        state.armedBIH = scratched; // Auto-arm BIH if outgoing shot was a scratch/foul
+        state.armedFoul = false;
+        state.armedSoft = false;
+
+        recomputeRackDerived(rack);
+        saveState();
+        renderAll();
+        showToast(`Visit End [${categoryCode}] → Visit ${state.activeVisit} (${state.activePlayer})`);
+      }
+
+      function openFrameEndDrawer() {
+        const rack = getActiveRack();
+        if (!rack) {
+          showToast("Press B first to start a rack.");
+          return;
+        }
+        const { localT } = getCurrentTimes();
+        const m = MATCH_PRESETS[rack.match_id];
+        el("feTimestampLabel").textContent = `${localT.toFixed(2)}s`;
+
+        const feWinner = el("feWinner");
+        feWinner.innerHTML = m.players
+          .map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`)
+          .join("");
+
+        const feEndType = el("feEndType");
+        if (state.armedFoul) {
+          feEndType.value = "foul_8ball";
+          feWinner.value = opponentOf(rack.match_id, state.activePlayer);
+        } else {
+          feEndType.value = "legal_8ball";
+          feWinner.value = state.activePlayer;
+        }
+
+        // Auto-estimate balls remaining for Visit 2 Reverse Dish
+        const v1Shots = rack.shots.filter((s) => s.visit_number === 1);
+        const oppPottedInV1 = v1Shots.reduce((acc, s) => acc + (Number(s.opp_balls_potted) || 0), 0);
+        el("feBallsRem").value = String(Math.max(1, Math.min(8, 8 - oppPottedInV1)));
+        el("feRespotted").value = rack.eight_ball_on_break_respotted ? "true" : "false";
+        el("feNotes").value = rack.notes || "";
+        frameEndDrawer.classList.remove("hidden");
+      }
+
+      function confirmFrameEnd() {
+        const rack = getActiveRack();
+        if (!rack) return;
+        const { localT, ytT } = getCurrentTimes();
+        const m = MATCH_PRESETS[rack.match_id];
+        const endType = el("feEndType").value;
+        const winner = ["rerack_3pt", "rerack_stalemate"].includes(endType) ? "" : el("feWinner").value;
+        const respotted = el("feRespotted").value === "true";
+        const notes = el("feNotes").value.trim();
+
+        // Log the frame-ending shot for legal_8ball / foul_8ball (concession & rerack_3pt may not add a new shot)
+        if (endType === "legal_8ball" || endType === "foul_8ball") {
+          const isFoul = endType === "foul_8ball";
+          const shot = {
+            shot_uid: "",
+            match_id: rack.match_id,
+            cohort: rack.cohort,
+            rack_number: rack.rack_number,
+            visit_number: state.activeVisit,
+            shot_in_rack: rack.shots.length + 1,
+            shot_in_visit: 1,
+            player: state.activePlayer,
+            t_strike: localT,
+            is_break: false,
+            is_pot: !isFoul,
+            own_balls_potted: 0,
+            opp_balls_potted: 0,
+            black_potted: 1,
+            cue_scratched: isFoul && state.armedFoul,
+            had_ball_in_hand: state.armedBIH,
+            is_non_winning_visit_end: false,
+            tactical_category_truth: "",
+            is_soft_containing_safety: false,
+            youtube_t_sec: ytT,
+            youtube_url: ytUrl(m.youtube_id, ytT),
+            notes: isFoul ? "foul_8ball" : "winning_8ball",
+          };
+          rack.shots.push(shot);
+        } else if (endType === "rerack_3pt") {
+          rack.break_outcome = "illegal_3pt_rerack";
+        }
+
+        rack.end_t_sec = Math.max(localT, rack.shots.length ? rack.shots[rack.shots.length - 1].t_strike : localT);
+        rack.frame_end_type = endType;
+        rack.winner = winner;
+        rack.eight_ball_on_break_respotted = respotted;
+        if (respotted && rack.shots.length > 0) {
+          rack.shots[0].black_potted = 1;
+        }
+        rack.balls_remaining_at_visit_start = parseInt(el("feBallsRem").value, 10) || 8;
+        rack.notes = notes;
+        rack.closed = true;
+
+        recomputeRackDerived(rack);
+
+        // Suggest alternating breaker for next rack
+        const fmt = state.breakFormatByMatch[rack.match_id] || "alternating";
+        if (fmt === "alternating") {
+          breakerSelect.value = opponentOf(rack.match_id, rack.breaker);
+        } else if (fmt === "winner_breaks" && rack.winner) {
+          breakerSelect.value = rack.winner;
+        }
+        rackNumInput.value = String(nextRackNumberForMatch(rack.match_id));
+
+        state.armedBIH = false;
+        state.armedFoul = false;
+        state.armedSoft = false;
+        frameEndDrawer.classList.add("hidden");
+        saveState();
+        renderAll();
+
+        const tag = rack.rack_and_dish ? " [RACK & DISH]" : (rack.reverse_dish ? " [REVERSE DISH]" : "");
+        showToast(`Closed ${rack.match_id} R#${rack.rack_number}: ${endType}${tag}`);
+      }
+
+      function undoLastShot() {
+        const rack = getActiveRack();
+        if (!rack || rack.shots.length === 0) return;
+        const removed = rack.shots.pop();
+        if (rack.shots.length === 0) {
+          state.racks = state.racks.filter((r) => r.key !== rack.key);
+          state.activeRackKey = state.racks.length ? state.racks[state.racks.length - 1].key : null;
+        } else {
+          rack.closed = false;
+          recomputeRackDerived(rack);
+          const last = rack.shots[rack.shots.length - 1];
+          if (last.is_non_winning_visit_end) {
+            state.activeVisit = last.visit_number + 1;
+            state.activePlayer = opponentOf(rack.match_id, last.player);
+          } else {
+            state.activeVisit = last.visit_number;
+            state.activePlayer = last.player;
+          }
+        }
+        saveState();
+        renderAll();
+        showToast(`Removed shot ${removed.shot_uid || ""}`);
+      }
+
+      // --- Client-Side Live Consistency Checker (mirrors golden.py) ---
+      function runLiveValidation() {
+        const errors = [];
+        const warnings = [];
+        const ukRacks = state.racks.filter((r) => r.match_id === "uk_up_masters_2026_final");
+        const maRacks = state.racks.filter((r) => r.match_id === "ma_weq3_final");
+
+        if (ukRacks.length !== 5) {
+          warnings.push(`UK Masters 2026 Final: ${ukRacks.length}/5 consecutive racks logged.`);
+        }
+        if (maRacks.length !== 5) {
+          warnings.push(`Morocco WEQ 3 Final: ${maRacks.length}/5 consecutive racks logged.`);
+        }
+
+        // Check consecutive rack numbers per match
+        const byMatch = {};
+        state.racks.forEach((r) => {
+          (byMatch[r.match_id] = byMatch[r.match_id] || []).push(r.rack_number);
+        });
+        Object.entries(byMatch).forEach(([mid, nums]) => {
+          const s = [...nums].sort((a, b) => a - b);
+          for (let i = 1; i < s.length; i++) {
+            if (s[i] !== s[i - 1] + 1) {
+              errors.push(`${mid}: non-consecutive rack numbers [${s.join(", ")}].`);
+              break;
+            }
+          }
+        });
+
+        let totalShots = 0;
+        state.racks.forEach((r) => {
+          totalShots += r.shots.length;
+          const lbl = `${r.match_id} R${r.rack_number}`;
+          if (!r.closed) {
+            warnings.push(`${lbl}: rack is still open (press W to close frame).`);
+          }
+          if (r.shots.length === 0) {
+            errors.push(`${lbl}: has 0 shots.`);
+            return;
+          }
+
+          let prevT = -1;
+          const visitPlayers = {};
+          const groupCnt = {};
+          let blackCnt = 0;
+          let postBreakBlack = 0;
+
+          r.shots.forEach((sh, i) => {
+            if (sh.t_strike < prevT - 1e-6) {
+              errors.push(`${lbl} S${i + 1}: t_strike (${sh.t_strike}s) < previous (${prevT}s).`);
+            }
+            prevT = sh.t_strike;
+
+            if (visitPlayers[sh.visit_number] && visitPlayers[sh.visit_number] !== sh.player) {
+              errors.push(`${lbl} V${sh.visit_number}: player changed mid-visit.`);
+            }
+            visitPlayers[sh.visit_number] = sh.player;
+
+            const opp = opponentOf(r.match_id, sh.player);
+            groupCnt[sh.player] = (groupCnt[sh.player] || 0) + (Number(sh.own_balls_potted) || 0);
+            groupCnt[opp] = (groupCnt[opp] || 0) + (Number(sh.opp_balls_potted) || 0);
+            blackCnt += Number(sh.black_potted) || 0;
+            if (i > 0) postBreakBlack += Number(sh.black_potted) || 0;
+
+            if (sh.is_soft_containing_safety && sh.tactical_category_truth !== "intentional_safety") {
+              errors.push(`${lbl} S${i + 1}: soft safety must have category intentional_safety.`);
+            }
+          });
+
+          const vnums = Object.keys(visitPlayers).map(Number).sort((a, b) => a - b);
+          for (let i = 1; i < vnums.length; i++) {
+            if (visitPlayers[vnums[i]] === visitPlayers[vnums[i - 1]]) {
+              errors.push(`${lbl}: Visit-Parity error on V${vnums[i - 1]}→V${vnums[i]} (same player).`);
+            }
+          }
+          Object.entries(groupCnt).forEach(([p, c]) => {
+            if (c > 7) errors.push(`${lbl}: ${p} group potted=${c} (> 7 balls!).`);
+          });
+          const maxBlk = r.eight_ball_on_break_respotted ? 2 : 1;
+          if (blackCnt > maxBlk || postBreakBlack > 1) {
+            errors.push(`${lbl}: black_potted=${blackCnt} exceeds allowed ${maxBlk}.`);
+          }
+        });
+
+        return {
+          errors,
+          warnings,
+          ukCount: ukRacks.length,
+          maCount: maRacks.length,
+          totalShots,
+        };
+      }
+
+      // --- CSV Export ---
+      function csvEscape(val) {
+        if (val === null || val === undefined) return "";
+        const s = String(val);
+        if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+      }
+
+      function downloadText(filename, text, mime) {
+        const blob = new Blob([text], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function exportRacksCsv() {
+        const ordered = [...state.racks].sort((a, b) =>
+          a.match_id === b.match_id ? a.rack_number - b.rack_number : a.match_id.localeCompare(b.match_id)
+        );
+        const lines = [RACK_CSV_COLS.join(",")];
+        ordered.forEach((r) => {
+          recomputeRackDerived(r);
+          lines.push(RACK_CSV_COLS.map((c) => csvEscape(r[c])).join(","));
+        });
+        downloadText("ten_rack_golden_truth.csv", lines.join("\n") + "\n", "text/csv;charset=utf-8");
+        showToast(`Exported ${ordered.length} racks -> ten_rack_golden_truth.csv`);
+      }
+
+      function exportShotsCsv() {
+        const ordered = [...state.racks].sort((a, b) =>
+          a.match_id === b.match_id ? a.rack_number - b.rack_number : a.match_id.localeCompare(b.match_id)
+        );
+        const lines = [SHOT_CSV_COLS.join(",")];
+        let count = 0;
+        ordered.forEach((r) => {
+          recomputeRackDerived(r);
+          r.shots.forEach((sh) => {
+            lines.push(SHOT_CSV_COLS.map((c) => csvEscape(sh[c])).join(","));
+            count += 1;
+          });
+        });
+        downloadText("ten_rack_shots_truth.csv", lines.join("\n") + "\n", "text/csv;charset=utf-8");
+        showToast(`Exported ${count} shots -> ten_rack_shots_truth.csv`);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      // --- Rendering ---
+      function renderMatchControls() {
+        const m = currentMatch();
+        matchPresetSelect.value = state.matchId;
+        sliceOffsetInput.value = String(state.offsetsByMatch[m.match_id] ?? m.default_offset_sec);
+        snippetOffsetInput.value = String(state.snippetOffsetsByMatch[m.match_id] ?? 0);
+        clockRegimeInput.value = state.clockByMatch[m.match_id] || m.shot_clock_regime;
+        breakFormatSelect.value = state.breakFormatByMatch[m.match_id] || m.break_format;
+
+        const prevBreaker = breakerSelect.value;
+        breakerSelect.innerHTML = m.players
+          .map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`)
+          .join("");
+        if (m.players.includes(prevBreaker)) breakerSelect.value = prevBreaker;
+        else breakerSelect.value = m.players[0];
+
+        if (!state.activePlayer || !m.players.includes(state.activePlayer)) {
+          state.activePlayer = m.players[0];
+        }
+        rackNumInput.value = String(nextRackNumberForMatch(m.match_id));
+      }
+
+      function renderFlagsAndState() {
+        const rack = getActiveRack();
+        el("stRack").textContent = rack ? `${rack.match_id.slice(0, 6)}.. R#${rack.rack_number}${rack.closed ? " ✓" : ""}` : "None";
+        el("stVisit").textContent = rack ? `V${state.activeVisit} · S${rack.shots.length + 1}` : "V- · S-";
+        el("stPlayer").textContent = state.activePlayer || "—";
+
+        const btnBIH = el("btnFlagBIH");
+        btnBIH.innerHTML = `<kbd>H</kbd> BIH: ${state.armedBIH ? "ON" : "OFF"}`;
+        btnBIH.classList.toggle("armed-bih", state.armedBIH);
+
+        const btnFoul = el("btnFlagFoul");
+        btnFoul.innerHTML = `<kbd>F</kbd> Foul/Scratch: ${state.armedFoul ? "ON" : "OFF"}`;
+        btnFoul.classList.toggle("armed-foul", state.armedFoul);
+
+        const btnSoft = el("btnFlagSoft");
+        btnSoft.innerHTML = `<kbd>S</kbd> Soft Safety: ${state.armedSoft ? "ON" : "OFF"}`;
+        btnSoft.classList.toggle("armed-soft", state.armedSoft);
+      }
+
+      function renderShotsTable() {
+        const rack = getActiveRack();
+        const tbody = el("shotsTbody");
+        if (!rack) {
+          el("shotsTableTitle").textContent = "Active Rack Shots (0)";
+          tbody.innerHTML = '<tr><td colspan="12" style="color:var(--text-dim); text-align:center; padding:14px;">Press <strong>B</strong> at break strike to start a new rack.</td></tr>';
+          return;
+        }
+        el("shotsTableTitle").textContent = `Active Rack Shots — ${rack.match_id} R#${rack.rack_number} (${rack.shots.length} shots, ${rack.total_visits} visits)`;
+        tbody.innerHTML = rack.shots.map((sh, idx) => {
+          const typeLbl = sh.is_break ? "BREAK" : (sh.is_non_winning_visit_end ? "END" : (sh.black_potted ? "8-BALL" : "POT"));
+          const flags = [
+            sh.had_ball_in_hand ? "BIH" : "",
+            sh.cue_scratched ? "FOUL" : "",
+            sh.is_soft_containing_safety ? "SOFT" : "",
+          ].filter(Boolean).join(" ") || "—";
+          return `
+            <tr>
+              <td>${sh.shot_in_rack}</td>
+              <td>V${sh.visit_number}.${sh.shot_in_visit}</td>
+              <td>${escapeHtml(sh.player)}</td>
+              <td><a href="#" data-seek-yt="${sh.youtube_t_sec}">${sh.t_strike.toFixed(2)}s</a></td>
+              <td>${typeLbl}</td>
+              <td><input class="mini-num shot-edit" data-idx="${idx}" data-field="own_balls_potted" type="number" min="0" max="7" value="${sh.own_balls_potted}"></td>
+              <td><input class="mini-num shot-edit" data-idx="${idx}" data-field="opp_balls_potted" type="number" min="0" max="7" value="${sh.opp_balls_potted}"></td>
+              <td><input class="mini-num shot-edit" data-idx="${idx}" data-field="black_potted" type="number" min="0" max="1" value="${sh.black_potted}"></td>
+              <td>${flags}</td>
+              <td>${escapeHtml(sh.tactical_category_truth || "—")}</td>
+              <td><a href="${escapeHtml(sh.youtube_url)}" target="_blank" rel="noopener">?t=${Math.round(sh.youtube_t_sec)}s</a></td>
+              <td><button class="btn-sm btn-danger shot-del" data-idx="${idx}">×</button></td>
+            </tr>`;
+        }).join("");
+      }
+
+      function renderRacksTable() {
+        const tbody = el("racksTbody");
+        el("racksTableTitle").textContent = `Logged Golden Racks (${state.racks.length}/10 target)`;
+        if (state.racks.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="12" style="color:var(--text-dim); text-align:center; padding:14px;">No racks logged yet. Target: 5 consecutive UK + 5 consecutive Morocco racks.</td></tr>';
+          return;
+        }
+        const ordered = [...state.racks].sort((a, b) =>
+          a.match_id === b.match_id ? a.rack_number - b.rack_number : a.match_id.localeCompare(b.match_id)
+        );
+        tbody.innerHTML = ordered.map((r) => {
+          const isAct = r.key === state.activeRackKey;
+          return `
+            <tr class="${isAct ? "active-row" : ""}" data-select-rack="${escapeHtml(r.key)}" style="cursor:pointer;">
+              <td>${escapeHtml(r.match_id)}</td>
+              <td>R${r.rack_number}</td>
+              <td>${escapeHtml(r.breaker)}</td>
+              <td>${escapeHtml(r.winner || (r.closed ? "re-rack" : "open"))}</td>
+              <td>${escapeHtml(r.break_outcome)}</td>
+              <td>${escapeHtml(r.closed ? r.frame_end_type : "OPEN")}</td>
+              <td>${r.rack_and_dish ? "YES" : "—"}</td>
+              <td>${r.reverse_dish ? "YES" : "—"}</td>
+              <td>${r.total_shots}</td>
+              <td>${r.total_visits}</td>
+              <td><a href="${escapeHtml(r.youtube_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">?t=${Math.round(r.youtube_t_sec)}s</a></td>
+              <td><button class="btn-sm btn-danger rack-del" data-rack-key="${escapeHtml(r.key)}" onclick="event.stopPropagation()">Del</button></td>
+            </tr>`;
+        }).join("");
+      }
+
+      function renderValidation() {
+        const res = runLiveValidation();
+        const prog = el("benchProgressBadge");
+        prog.textContent = `UK ${res.ukCount}/5 · MA ${res.maCount}/5 · ${res.totalShots} shots`;
+        prog.className = "badge " + (res.ukCount === 5 && res.maCount === 5 ? "badge-ok" : "badge-warn");
+
+        const badge = el("consistencyBadge");
+        const countBadge = el("validatorCountBadge");
+        const list = el("validationList");
+
+        if (res.errors.length === 0 && res.warnings.length === 0) {
+          badge.textContent = "10/10 Consistent ✓";
+          badge.className = "badge badge-ok";
+          countBadge.textContent = "PASS";
+          countBadge.className = "badge badge-ok";
+          list.innerHTML = '<div class="v-item ok">All 10 golden racks (5 UK + 5 Morocco) pass live relational, Visit-Parity, and ball-count checks! Ready to export CSVs.</div>';
+          return;
+        }
+
+        const totalIssues = res.errors.length + res.warnings.length;
+        badge.textContent = res.errors.length ? `${res.errors.length} error(s)` : `${res.warnings.length} pending`;
+        badge.className = "badge " + (res.errors.length ? "badge-err" : "badge-warn");
+        countBadge.textContent = `${totalIssues} item(s)`;
+        countBadge.className = "badge " + (res.errors.length ? "badge-err" : "badge-warn");
+
+        list.innerHTML = [
+          ...res.errors.map((m) => `<div class="v-item err"><strong>ERROR:</strong> ${escapeHtml(m)}</div>`),
+          ...res.warnings.map((m) => `<div class="v-item warn"><strong>PENDING:</strong> ${escapeHtml(m)}</div>`),
+        ].join("");
+      }
+
+      function renderAll() {
+        renderFlagsAndState();
+        renderShotsTable();
+        renderRacksTable();
+        renderValidation();
+      }
+
+      function tickTimeHud() {
+        const m = currentMatch();
+        const { localT, ytT } = getCurrentTimes();
+        el("hudYtTime").textContent = `${ytT.toFixed(2)}s`;
+        el("hudYtHms").textContent = formatHms(ytT);
+        el("hudLocalTime").textContent = `${localT.toFixed(2)}s`;
+        const link = el("hudYtLink");
+        const url = ytUrl(m.youtube_id, ytT);
+        link.href = url;
+        link.textContent = `?t=${Math.round(ytT)}s`;
+      }
+
+      // --- Event Wiring ---
+      function setupUi() {
+        matchPresetSelect.innerHTML = Object.values(MATCH_PRESETS)
+          .map((m) => `<option value="${m.match_id}">${escapeHtml(m.label)}</option>`)
+          .join("");
+
+        matchPresetSelect.addEventListener("change", () => {
+          state.matchId = matchPresetSelect.value;
+          const m = currentMatch();
+          state.activePlayer = m.players[0];
+          renderMatchControls();
+          if (state.mode === "youtube") initOrCueYouTube();
+          saveState();
+          renderAll();
+        });
+
+        sliceOffsetInput.addEventListener("change", () => {
+          const val = parseFloat(sliceOffsetInput.value);
+          state.offsetsByMatch[state.matchId] = Number.isFinite(val) ? val : 0;
+          // Update open racks for this match with the new offset
+          state.racks.filter((r) => r.match_id === state.matchId).forEach((r) => {
+            r.slice_start_offset_sec = state.offsetsByMatch[state.matchId];
+            recomputeRackDerived(r);
+          });
+          saveState();
+          renderAll();
+        });
+
+        snippetOffsetInput.addEventListener("change", () => {
+          const val = parseFloat(snippetOffsetInput.value);
+          state.snippetOffsetsByMatch[state.matchId] = Number.isFinite(val) ? val : 0;
+          saveState();
+        });
+
+        clockRegimeInput.addEventListener("change", () => {
+          state.clockByMatch[state.matchId] = clockRegimeInput.value.trim();
+          saveState();
+        });
+
+        breakFormatSelect.addEventListener("change", () => {
+          state.breakFormatByMatch[state.matchId] = breakFormatSelect.value;
+          saveState();
+        });
+
+        // Mode toggles
+        el("btnModeYT").addEventListener("click", () => {
+          state.mode = "youtube";
+          el("btnModeYT").classList.add("btn-active");
+          el("btnModeLocal").classList.remove("btn-active");
+          ytPlayerHost.classList.remove("hidden");
+          localVideo.classList.add("hidden");
+          snippetOffsetField.classList.add("hidden");
+          initOrCueYouTube();
+        });
+
+        el("btnModeLocal").addEventListener("click", () => {
+          el("localVideoInput").click();
+        });
+        el("btnPickLocalFromNotice").addEventListener("click", () => {
+          el("localVideoInput").click();
+        });
+        el("btnRetryYT").addEventListener("click", () => {
+          ytPlayer = null;
+          ytPlayerReady = false;
+          initOrCueYouTube();
+        });
+
+        el("localVideoInput").addEventListener("change", (ev) => {
+          const file = ev.target.files && ev.target.files[0];
+          if (!file) return;
+          if (localObjectUrl) URL.revokeObjectURL(localObjectUrl);
+          localObjectUrl = URL.createObjectURL(file);
+          state.mode = "local";
+          el("btnModeLocal").classList.add("btn-active");
+          el("btnModeYT").classList.remove("btn-active");
+          ytPlayerHost.classList.add("hidden");
+          hidePlayerNotice();
+          localVideo.classList.remove("hidden");
+          snippetOffsetField.classList.remove("hidden");
+          localVideo.src = localObjectUrl;
+          localVideo.playbackRate = state.playbackRate;
+          showToast(`Loaded local preview snippet: ${file.name}`);
+        });
+
+        // Transport controls
+        el("btnPlayPause").addEventListener("click", togglePlayPause);
+        el("btnStepBack5").addEventListener("click", () => stepTime(-5));
+        el("btnStepBack1").addEventListener("click", () => stepTime(-1));
+        el("btnStepBackFrame").addEventListener("click", () => stepTime(-0.04));
+        el("btnStepFwdFrame").addEventListener("click", () => stepTime(0.04));
+        el("btnStepFwd1").addEventListener("click", () => stepTime(1));
+        el("btnStepFwd5").addEventListener("click", () => stepTime(5));
+
+        document.querySelectorAll(".speed-btn").forEach((b) => {
+          b.addEventListener("click", () => setPlaybackRate(Number(b.dataset.rate)));
+        });
+
+        el("btnSeekTo").addEventListener("click", () => {
+          const v = parseFloat(el("seekToInput").value);
+          if (Number.isFinite(v)) seekToYoutubeSec(v);
+        });
+
+        // Action deck buttons
+        el("btnLogBreak").addEventListener("click", logBreakStartRack);
+        el("btnLogPot").addEventListener("click", logContinuingPot);
+        el("btnConvertBreakDry").addEventListener("click", () => markBreakOutcome("dry"));
+        el("btnConvertBreakFoul").addEventListener("click", () => markBreakOutcome("foul"));
+        el("btnUndoShot").addEventListener("click", undoLastShot);
+
+        document.querySelectorAll(".cat-btn").forEach((b) => {
+          b.addEventListener("click", () => logVisitEndShot(b.dataset.cat));
+        });
+
+        el("btnFlagBIH").addEventListener("click", () => {
+          state.armedBIH = !state.armedBIH;
+          renderFlagsAndState();
+        });
+        el("btnFlagFoul").addEventListener("click", () => {
+          state.armedFoul = !state.armedFoul;
+          renderFlagsAndState();
+        });
+        el("btnFlagSoft").addEventListener("click", () => {
+          state.armedSoft = !state.armedSoft;
+          renderFlagsAndState();
+        });
+
+        el("btnManualFlipPlayer").addEventListener("click", () => {
+          const rack = getActiveRack();
+          const mid = rack ? rack.match_id : state.matchId;
+          state.activePlayer = opponentOf(mid, state.activePlayer);
+          saveState();
+          renderFlagsAndState();
+        });
+
+        el("btnOpenFrameEnd").addEventListener("click", openFrameEndDrawer);
+        el("btnCancelFrameEnd").addEventListener("click", () => frameEndDrawer.classList.add("hidden"));
+        el("btnConfirmFrameEnd").addEventListener("click", confirmFrameEnd);
+
+        el("feEndType").addEventListener("change", () => {
+          const rack = getActiveRack();
+          if (!rack) return;
+          if (el("feEndType").value === "foul_8ball") {
+            el("feWinner").value = opponentOf(rack.match_id, state.activePlayer);
+          } else {
+            el("feWinner").value = state.activePlayer;
+          }
+        });
+
+        // Inline edits & deletes in Shots table
+        el("shotsTbody").addEventListener("change", (ev) => {
+          const inp = ev.target.closest(".shot-edit");
+          if (!inp) return;
+          const rack = getActiveRack();
+          if (!rack) return;
+          const idx = parseInt(inp.dataset.idx, 10);
+          const field = inp.dataset.field;
+          const val = Math.max(0, parseInt(inp.value, 10) || 0);
+          if (rack.shots[idx]) {
+            rack.shots[idx][field] = val;
+            recomputeRackDerived(rack);
+            saveState();
+            renderValidation();
+          }
+        });
+
+        el("shotsTbody").addEventListener("click", (ev) => {
+          const seekLink = ev.target.closest("[data-seek-yt]");
+          if (seekLink) {
+            ev.preventDefault();
+            seekToYoutubeSec(parseFloat(seekLink.dataset.seekYt));
+            return;
+          }
+          const delBtn = ev.target.closest(".shot-del");
+          if (delBtn) {
+            const rack = getActiveRack();
+            if (!rack) return;
+            const idx = parseInt(delBtn.dataset.idx, 10);
+            rack.shots.splice(idx, 1);
+            if (rack.shots.length === 0) {
+              state.racks = state.racks.filter((r) => r.key !== rack.key);
+              state.activeRackKey = state.racks.length ? state.racks[state.racks.length - 1].key : null;
+            } else {
+              recomputeRackDerived(rack);
+            }
+            saveState();
+            renderAll();
+          }
+        });
+
+        // Racks table row select / delete
+        el("racksTbody").addEventListener("click", (ev) => {
+          const del = ev.target.closest(".rack-del");
+          if (del) {
+            const key = del.dataset.rackKey;
+            state.racks = state.racks.filter((r) => r.key !== key);
+            if (state.activeRackKey === key) {
+              state.activeRackKey = state.racks.length ? state.racks[state.racks.length - 1].key : null;
+            }
+            saveState();
+            renderAll();
+            return;
+          }
+          const row = ev.target.closest("[data-select-rack]");
+          if (row) {
+            const key = row.dataset.selectRack;
+            const r = state.racks.find((x) => x.key === key);
+            if (r) {
+              state.activeRackKey = r.key;
+              if (r.shots.length > 0) {
+                const last = r.shots[r.shots.length - 1];
+                state.activeVisit = last.is_non_winning_visit_end ? last.visit_number + 1 : last.visit_number;
+                state.activePlayer = last.is_non_winning_visit_end
+                  ? opponentOf(r.match_id, last.player)
+                  : last.player;
+              }
+              renderAll();
+            }
+          }
+        });
+
+        // Export / Backup / Restore / Reset
+        el("btnExportRacks").addEventListener("click", exportRacksCsv);
+        el("btnExportShots").addEventListener("click", exportShotsCsv);
+        el("btnBackupJson").addEventListener("click", () => {
+          downloadText(
+            "golden_rack_logger_backup.json",
+            JSON.stringify(state, null, 2),
+            "application/json"
+          );
+          showToast("Downloaded JSON backup.");
+        });
+        el("btnRestoreJson").addEventListener("click", () => el("restoreJsonInput").click());
+        el("restoreJsonInput").addEventListener("change", (ev) => {
+          const f = ev.target.files && ev.target.files[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const obj = JSON.parse(String(reader.result));
+              if (Array.isArray(obj.racks)) {
+                state.racks = obj.racks;
+                if (obj.offsetsByMatch) Object.assign(state.offsetsByMatch, obj.offsetsByMatch);
+                if (obj.clockByMatch) Object.assign(state.clockByMatch, obj.clockByMatch);
+                if (obj.breakFormatByMatch) Object.assign(state.breakFormatByMatch, obj.breakFormatByMatch);
+                state.activeRackKey = obj.activeRackKey || (state.racks[0] ? state.racks[0].key : null);
+                saveState();
+                renderMatchControls();
+                renderAll();
+                showToast(`Restored ${state.racks.length} racks from JSON.`);
+              }
+            } catch (err) {
+              showToast("Invalid JSON backup file.");
+            }
+          };
+          reader.readAsText(f);
+        });
+
+        el("btnResetAll").addEventListener("click", () => {
+          if (!confirm("Clear all logged racks and shots from localStorage?")) return;
+          state.racks = [];
+          state.activeRackKey = null;
+          state.activeVisit = 1;
+          localStorage.removeItem(STORAGE_KEY);
+          renderMatchControls();
+          renderAll();
+          showToast("Session cleared.");
+        });
+
+        // Global keyboard shortcuts
+        window.addEventListener("keydown", (ev) => {
+          const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+          if (tag === "input" || tag === "textarea" || tag === "select") return;
+          if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+          const k = ev.key;
+          if (k === " ") {
+            ev.preventDefault();
+            togglePlayPause();
+          } else if (k === ",") {
+            ev.preventDefault();
+            stepTime(-0.04);
+          } else if (k === ".") {
+            ev.preventDefault();
+            stepTime(0.04);
+          } else if (k === "ArrowLeft") {
+            ev.preventDefault();
+            stepTime(ev.shiftKey ? -5 : -1);
+          } else if (k === "ArrowRight") {
+            ev.preventDefault();
+            stepTime(ev.shiftKey ? 5 : 1);
+          } else if (k === "b" || k === "B") {
+            ev.preventDefault();
+            logBreakStartRack();
+          } else if (k === "p" || k === "P") {
+            ev.preventDefault();
+            logContinuingPot();
+          } else if (k === "1") {
+            ev.preventDefault();
+            logVisitEndShot("unforced_pot_miss");
+          } else if (k === "2") {
+            ev.preventDefault();
+            logVisitEndShot("intentional_safety");
+          } else if (k === "3") {
+            ev.preventDefault();
+            logVisitEndShot("intentional_snooker");
+          } else if (k === "4") {
+            ev.preventDefault();
+            logVisitEndShot("two_way_shot");
+          } else if (k === "5") {
+            ev.preventDefault();
+            logVisitEndShot("forced_escape_unclassifiable");
+          } else if (k === "h" || k === "H") {
+            ev.preventDefault();
+            state.armedBIH = !state.armedBIH;
+            renderFlagsAndState();
+          } else if (k === "f" || k === "F") {
+            ev.preventDefault();
+            state.armedFoul = !state.armedFoul;
+            renderFlagsAndState();
+          } else if (k === "s" || k === "S") {
+            ev.preventDefault();
+            state.armedSoft = !state.armedSoft;
+            renderFlagsAndState();
+          } else if (k === "w" || k === "W") {
+            ev.preventDefault();
+            openFrameEndDrawer();
+          }
+        });
+      }
+
+      loadState();
+      setupUi();
+      renderMatchControls();
+      renderAll();
+      loadYouTubeApi();
+      setInterval(tickTimeHud, 50);
+    })();
+  </script>
+</body>
+</html>
